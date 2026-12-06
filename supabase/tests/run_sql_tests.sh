@@ -288,6 +288,23 @@ q -c "delete from login_throttle" >/dev/null
 ok "login_email tras desbloqueo" "true" "$(anon "select login_email('nuevo-1', 'clave-larga-1')->>'ok';")"
 ok "throttle no legible" "permission denied" "$(as $N1 "select * from login_throttle;")"
 ok "ayudantes internos cerrados" "permission denied" "$(anon "select _username_error('abc');")"
+# añadir correo real a una cuenta con nombre (RPC: Auth no deja hacerlo con el correo interno)
+N3=aaaaaaaa-0000-0000-0000-000000000003
+q -c "insert into auth.users(id, email, encrypted_password, raw_user_meta_data) values ('$N3', 'conmail@u.vesperal.invalid', extensions.crypt('clave-larga-3', extensions.gen_salt('bf', 10)), '{}')" >/dev/null
+q -c "insert into auth.identities(user_id, provider, identity_data) values ('$N3', 'email', '{\"email\":\"conmail@u.vesperal.invalid\",\"sub\":\"x\"}')" >/dev/null
+ok "set_email anon cerrado" "permission denied" "$(anon "select set_account_email('a@example.com', 'clave-larga-3');")"
+ok "set_email interno"     "invalid_email" "$(as $N3 "select set_account_email('x@u.vesperal.invalid', 'clave-larga-3');")"
+ok "set_email malo"        "invalid_email" "$(as $N3 "select set_account_email('sin-arroba', 'clave-larga-3');")"
+ok "set_email clave mala"  "invalid_credentials" "$(as $N3 "select set_account_email('conmail@example.com', 'mala')->>'reason';")"
+ok "set_email correo ya usado" "email_taken" "$(as $N3 "select set_account_email('real-1@example.com', 'clave-larga-3');")"
+ok "set_email ok"          "conmail@example.com" "$(as $N3 "select set_account_email(' ConMail@Example.com ', 'clave-larga-3')->>'email';")"
+ok "set_email: auth.users" "conmail@example.com" "$(srv "select email from auth.users where id = '$N3'")"
+ok "set_email: identidad"  "conmail@example.com" "$(srv "select identity_data->>'email' from auth.identities where user_id = '$N3'")"
+ok "set_email: nombre sigue" "conmail@example.com" "$(anon "select login_email('ConMail', 'clave-larga-3')->>'email';")"
+ok "set_email: ahora renombra" "otro-con" "$(as $N3 "select claim_username('otro-con')->>'username';")"
+for i in 1 2 3 4 5 6 7 8; do as $N3 "select set_account_email('z@example.com', 'mala$i');" >/dev/null; done
+ok "set_email bloquea"     "locked" "$(as $N3 "select set_account_email('z@example.com', 'clave-larga-3')->>'reason';")"
+q -c "delete from login_throttle" >/dev/null
 ok "con correo real sí renombra" "nuevo-2" "$(as $N1 "select claim_username('Nuevo-2')->>'username';")"
 ok "renombre libera el viejo" "true" "$(anon "select username_available('nuevo-1')->>'available';")"
 ok "claim con guion"     "ana-maria" "$(as $C "select claim_username('Ana-Maria')->>'username';")"

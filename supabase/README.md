@@ -5,7 +5,7 @@ Implementa la fase 1 del contrato [ONLINE.md](../ONLINE.md): base de datos con R
 ```
 supabase/
   config.toml                 CLI de Supabase (local y enlace)
-  migrations/0001..0008, 0016_*.sql tablas, RLS, Storage, RPC por tema
+  migrations/0001..0008, 0016, 0017_*.sql tablas, RLS, Storage, RPC por tema
   seed.sql                    objetos de la tienda con los precios del juego (generado)
   functions/match/            partidas (poll / act)
   functions/tournament/       torneos (advance)
@@ -44,7 +44,7 @@ Las Edge Functions (TypeScript/Deno) se revisaron con `tsc --strict` contra decl
 
 ## Errores
 
-RPC: HTTP 400 `{"code":"P0001","message":"<codigo>"}`. Códigos frecuentes: `not_authenticated`, `insufficient_gold`, `not_found`, `not_member`, `not_host`, `already_in_match`, `room_full`, `room_not_lobby`, `players_not_ready`, `mode_not_available`, `deck_invalid`, `already_owned`, `daily_run_limit`, `already_imported`, `version_mismatch`; de cuenta: `invalid_username`, `username_reserved`, `username_taken`, `username_fixed`, `invalid_email`. Edge Functions: `{ok:false, error:"<codigo>", ...}` con HTTP 400/401/403/404/409/501.
+RPC: HTTP 400 `{"code":"P0001","message":"<codigo>"}`. Códigos frecuentes: `not_authenticated`, `insufficient_gold`, `not_found`, `not_member`, `not_host`, `already_in_match`, `room_full`, `room_not_lobby`, `players_not_ready`, `mode_not_available`, `deck_invalid`, `already_owned`, `daily_run_limit`, `already_imported`, `version_mismatch`; de cuenta: `invalid_username`, `username_reserved`, `username_taken`, `username_fixed`, `invalid_email`, `email_taken`. Edge Functions: `{ok:false, error:"<codigo>", ...}` con HTTP 400/401/403/404/409/501.
 
 ## Tablas y permisos
 
@@ -58,6 +58,7 @@ Al registrarse, un trigger crea perfil (con un correo interno `<nombre>@u.vesper
 
 | RPC | Qué hace |
 |---|---|
+| `set_account_email(email, password)` *(0017)* | Añade o cambia el correo de la cuenta (el correo interno `<nombre>@u.vesperal.invalid` pasa a ser el real). Pide la contraseña; `{ok:false, reason:'invalid_credentials'\|'locked'}` si falla; `email_taken`, `invalid_email`. |
 | `claim_username(name)` | Nombre único 3-16 `a-z0-9_-`; reservados prohibidos; cambio cada 7 días (el primero, libre). Las cuentas con correo interno no cambian de nombre (`username_fixed`) hasta que añaden un correo real. |
 | `username_available(name)` *(0016, también `anon`)* | `{available, reason: null \| 'invalid' \| 'unavailable'}`: comprobación en vivo antes de registrar. No distingue ocupado de reservado ni da datos de nadie. |
 | `login_email(name, password)` *(0016, también `anon`)* | `{ok: true, email}` solo si el nombre y la contraseña son correctos (para entrar por nombre cuando la cuenta ya tiene un correo real); si no, `{ok:false}` igual exista o no el nombre. 8 fallos seguidos bloquean el nombre 15 min (`reason: 'locked'`). |

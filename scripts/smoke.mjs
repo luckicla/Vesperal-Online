@@ -271,14 +271,21 @@ async function accountFlow() {
   r = await anonRpc("login_email", { name: A.name.toUpperCase(), password: A.password });
   check(r.status === 200 && r.data?.ok === true && r.data?.email === A.email, "login_email resuelve el correo real con nombre + contrasena", `${r.status} ${errOf(r)}`);
 
-  step("Anadir un correo real despues (auth update user)");
+  step("Anadir un correo real despues (RPC set_account_email: Auth no deja cambiar un correo interno)");
   const real = `smoke-${tag}-real@example.com`;
   r = await http("PUT", "/auth/v1/user", { key: PUB, token: C.token, body: { email: real } });
-  check(r.status === 200, "update user con un correo real", `${r.status} ${errOf(r)}`);
+  console.log(`  info PUT /auth/v1/user con un correo real desde una cuenta interna: HTTP ${r.status}`);
+  r = await rpc(C, "set_account_email", { email: internalEmail("otro-" + tag), password: pw });
+  check(r.status === 400 && /invalid_email/.test(errOf(r)), "set_account_email rechaza un correo interno", `${r.status} ${errOf(r)}`);
+  r = await rpc(C, "set_account_email", { email: real, password: "contrasena-equivocada" });
+  check(r.status === 200 && r.data?.ok === false && r.data?.reason === "invalid_credentials", "set_account_email con contrasena mala -> no cambia", `${r.status} ${JSON.stringify(r.data)}`);
+  r = await http("POST", "/rest/v1/rpc/set_account_email", { key: PUB, body: { email: real, password: pw } });
+  check(r.status >= 400, "set_account_email sin sesion se rechaza", r.status);
+  r = await rpc(C, "set_account_email", { email: real, password: pw });
+  check(r.status === 200 && r.data?.ok === true && r.data?.email === real, "set_account_email con la contrasena correcta", `${r.status} ${errOf(r)}`);
   r = await http("GET", "/auth/v1/user", { key: PUB, token: C.token });
-  const now = r.data?.email, pending = r.data?.new_email;
-  console.log(`  info correo de la cuenta tras el cambio: ${now === real ? "el real (cambio inmediato)" : now === C.email ? "sigue el interno" + (pending ? " y hay uno pendiente de confirmar" : "") : "otro"}`);
-  if (check(now === real, "el correo real queda como correo de la cuenta (sin confirmar por correo)", `email=${now === C.email ? "interno" : "otro"} pendiente=${!!pending}`)) {
+  const now = r.data?.email;
+  if (check(now === real, "el correo real queda como correo de la cuenta (sin confirmar por correo)", `email=${now === C.email ? "interno" : "otro"}`)) {
     r = await login(real, pw);
     check(r.status === 200, "entrar con el correo real", `${r.status} ${errOf(r)}`);
     mask(r.data?.access_token); mask(r.data?.refresh_token);
