@@ -196,7 +196,9 @@ async function opAct(userId: string, body: Obj): Promise<Obj> {
     throw e;
   }
   const after = await loadMatch(matchId);
-  const ev = await eventsFor(matchId, userId, before);
+  // si el cliente indica hasta dónde ha leído, se le devuelve todo desde ahí (sin huecos si todavía no había sondeado)
+  const from = Number.isInteger(body.since) && (body.since as number) >= 0 ? Math.min(body.since as number, before) : before;
+  const ev = await eventsFor(matchId, userId, from);
   return { ok: true, match: meta(after), events: ev.events, last_seq: ev.last, view: step.view ?? await handler.view(after.state, userId) };
 }
 

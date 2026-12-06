@@ -184,6 +184,7 @@ for g = 1, games do
         -- la vista nunca lleva la mano del rival
         local foe = v.sides[v.you == "p" and "e" or "p"]
         assert(foe.hand == nil and foe.poker.hand == nil, "se filtra la mano del rival")
+        assert(foe.deck == nil and foe.discard == nil and foe.poker.deck == nil and foe.poker.nextMult == nil, "se filtra el mazo del rival")
         local action = choose(v)
         local out = J.decode(H.act(stateJson, uid, J.encode(action)))
         if not out.ok then

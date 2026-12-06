@@ -126,7 +126,8 @@ end
 local function privOf(f, key)
     local s = f[key]
     local p = s.poker
-    return {hand = copy(s.hand) or {}, phand = copy(p.hand) or {}, revert = (p.canRevert and p.prevHand) and true or false}
+    return {hand = copy(s.hand) or {}, phand = copy(p.hand) or {}, revert = (p.canRevert and p.prevHand) and true or false,
+            nmult = p.nextMult}
 end
 
 local function flushPriv(f)
@@ -290,6 +291,7 @@ local function sideView(f, key, viewer)
         v.deck = sortedCards(s.deck)
         v.discard = copy(s.discard)
         v.poker.hand = copy(p.hand)
+        v.poker.nextMult = p.nextMult
         if #p.hand > 0 then v.poker.result = copy(F.pokerResult(f, s)) end
     end
     return v
@@ -346,13 +348,14 @@ end
 local function userOf(state, key) return state.players[key].user_id end
 
 -- Cierra el duelo en curso con ganador `winner` (lado). Devuelve true si toda la serie ha terminado.
-local function finishGame(state, winner, reason)
+-- forfeit = true: el rival se rinde de toda la serie (no solo del duelo en curso).
+local function finishGame(state, winner, reason, forfeit)
     local s = state.series
     state.react = nil
     s.wins[winner] = s.wins[winner] + 1
     emitEvent("game_end", {winner = winner, reason = reason, wins = copy(s.wins), game = s.game})
     local need = (s.best_of + 1) // 2
-    if s.wins[winner] >= need then
+    if forfeit or s.wins[winner] >= need then
         state.over = true
         state.winner_user = userOf(state, winner)
         state.loser_user = userOf(state, other(winner))
@@ -439,7 +442,7 @@ local function applyAction(state, key, a)
     local side = f[key]
     local t = a.type
     if t == "surrender" then
-        finishGame(state, other(key), "surrender")
+        finishGame(state, other(key), "surrender", true)    -- rendirse concede toda la serie
         return true
     end
     -- ventana de instantáneos del turno rival: solo responde quien puede, con un instantáneo o pasando
