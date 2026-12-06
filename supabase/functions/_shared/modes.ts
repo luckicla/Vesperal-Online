@@ -1,6 +1,7 @@
 // Registro de modos. Cada modo implementa ModeHandler (ver types.ts).
 import { HttpError } from "./cors.ts";
 import { duelHandler } from "./duel.ts";
+import { relayHandler } from "./relay.ts";
 import type { ModeHandler } from "./types.ts";
 
 // Modos pendientes: la interfaz está lista; falta el motor de cada uno.
@@ -19,9 +20,8 @@ export function handlerFor(mode: string): ModeHandler {
     // TODO(coop): mesa común contra el jefe, pasar carta, cartas en pareja, póker compartido, botín por turnos.
     case "coop":
       return notImplemented("coop");
-    // TODO(relay): equipos con una mesa por pareja de rivales; tras cada ronda cada uno gira a la mesa de la derecha.
     case "relay":
-      return notImplemented("relay");
+      return relayHandler;
     // TODO(ffa): todos contra todos (3-8) con carriles compartidos.
     case "ffa":
       return notImplemented("ffa");
