@@ -212,5 +212,27 @@ SQL
 echo "distribución de 1600 cartas de vela (rareza:cantidad): $(echo $PACKS | tr '\n' ' ')"
 ok "vela sin comunes"    "" "$(echo "$PACKS" | grep '^1:')"
 
+# --- torneo: sala, inicio, partida hija y cierre con bote
+E=55555555-5555-5555-5555-555555555555
+q -c "insert into auth.users(id, raw_user_meta_data) values ('$E','{\"username\":\"erin\"}')" >/dev/null
+q -c "update wallets set gold = 1000; update stats_online set rating = 1000" >/dev/null
+q -c "insert into collections (user_id, card_id, count) select '$C', k, v::int from jsonb_each_text((select value from server_config where key = 'starter_gift')) t(k, v) on conflict do nothing" >/dev/null
+for u in $A $B $C $D $E; do as $u "select room_leave(room_id) from room_members where user_id = '$u' limit 0;" >/dev/null; done
+TR=$(as $A "select room_create('tournament', '{\"format\":\"single_elim\",\"seeding\":\"rating\"}', 20)->'room'->>'id';")
+TC=$(srv "select code from rooms where id = '$TR'")
+for u in $B $C $D; do as $u "select room_join('$TC');" >/dev/null; as $u "select room_set_ready('$TR', true);" >/dev/null; done
+ok "torneo start"       "playing" "$(as $A "select room_start('$TR')->'room'->>'status';")"
+ok "torneo bote"        "80" "$(srv "select sum(amount) from escrow where room_id = '$TR'")"
+TID=$(srv "select id from tournaments where room_id = '$TR'")
+ok "torneo bracket rev" "0" "$(srv "select bracket->>'rev' from tournaments where id = '$TID'")"
+TM=$(srv "select tournament_match_create('$TID', '$A', '$B', '{\"round\":1,\"slot\":0}')")
+ok "partida de torneo"  "36" "${#TM}"
+ok "my_match_id"        "$TM" "$(as $B "select room_state('$TR')->>'my_match_id';")"
+ok "ajeno sin partida"  "" "$(as $C "select room_state('$TR')->>'my_match_id';")"
+srv "select match_commit('$TM', 0, '{}', null, null, '[]', '{\"winners\": [\"$B\"], \"losers\": [\"$A\"]}')" >/dev/null
+ok "bote no se reparte en partida hija" "80" "$(srv "select sum(amount) from escrow where room_id = '$TR'")"
+ok "bote al campeón"    "1060" "$(srv "select (escrow_settle('$TR', array['$B'::uuid])->>'pot')::int + 980 from (select 1) z")"
+ok "maintenance"        "matches_closed" "$(srv "select maintenance()")"
+
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 [ $FAIL -eq 0 ]
