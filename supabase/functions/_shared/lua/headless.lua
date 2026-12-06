@@ -166,7 +166,8 @@ local function emitEvent(kind, data)
         hidden.inst = nil
         hidden.hidden = true
         events[#events + 1] = {for_side = data.side, kind = kind, data = data, s = s}
-        events[#events + 1] = {for_side = other(data.side), kind = kind, data = hidden, s = s}
+        -- (copia propia: una tabla compartida se codificaría como {"$ref":n}, que el cliente no entiende)
+        events[#events + 1] = {for_side = other(data.side), kind = kind, data = hidden, s = copy(s)}
     else
         events[#events + 1] = {kind = kind, data = data, s = s}
     end

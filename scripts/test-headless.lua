@@ -196,6 +196,9 @@ for g = 1, games do
         end
         stats.actions = stats.actions + 1
         stats.events = stats.events + #out.events
+        -- el cliente lee JSON normal: ningún evento ni vista puede llevar tablas compartidas ({"$id"}/{"$ref"})
+        assert(not J.encode(out.events):find('"$ref"', 1, true), "evento con tabla compartida")
+        assert(not J.encode(out.view):find('"$ref"', 1, true), "vista con tabla compartida")
         for _, ev in ipairs(out.events) do
             if ev.kind == "react_start" then stats.reacts = (stats.reacts or 0) + 1 end
             if ev.kind == "wait" then stats.waits = (stats.waits or 0) + 1 end

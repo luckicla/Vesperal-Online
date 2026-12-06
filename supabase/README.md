@@ -39,7 +39,13 @@ PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/run_sql_tests.sh
 
 # SQL + Lua juntos: un duelo ranked completo contra las migraciones reales (init, act con versión, cierre, Elo)
 PGHOST=... PGPORT=... PGUSER=postgres python3 supabase/tests/integration_match.py <game/>
+
+# Cliente de partida (juego) con `love` simulado: graba partidas del motor real y las reproduce en la escena match_duel
+# (los dos lados, reconexión, reproducción rápida), comprobando que el tablero del cliente coincide con la vista del servidor
+GAME=<game/> scripts/client-replay/run.sh
 ```
+Los eventos y vistas que salen del motor no pueden llevar tablas compartidas: el codec de `json.lua` las codificaría como `{"$ref":n}`,
+que el cliente no entiende (`scripts/test-headless.lua` lo comprueba).
 Las Edge Functions (TypeScript/Deno) se revisaron con `tsc --strict` contra declaraciones de prueba; **no se han ejecutado en Deno**. Lo primero al desplegar: una petición `poll` a una partida real (carga de `wasmoon`).
 
 ## Errores
