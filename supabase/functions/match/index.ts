@@ -10,13 +10,16 @@
 //   {type:"poker_revert"}                 volver a la mano anterior tras un mal cambio
 //   {type:"end_turn"}                     terminar el turno
 //   {type:"surrender"}                    rendirse (vale aunque no sea tu turno)
+//   {type:"react_pass"}                   no responder en la ventana de instantáneos del turno rival
+// poll con since = -1: solo resincroniza (sin eventos): devuelve last_seq y la vista (para reconectar sin repetir la partida).
+// La primera llamada de cada jugador (since <= 0) añade `context`: sala, normas y los dos jugadores (nombre, foto, puntuación, liga).
 // deno-lint-ignore-file no-explicit-any
 import { HttpError, serveJson } from "../_shared/cors.ts";
 import { adminClient, authUser, requireUuid } from "../_shared/supa.ts";
 import { handlerFor } from "../_shared/modes.ts";
 import type { MatchRow, Obj, StepResult } from "../_shared/types.ts";
 
-const MAX_EVENTS_PER_POLL = 500;
+const MAX_EVENTS_PER_POLL = 800;
 const FIRST_TURN_GRACE_S = 20;       // margen extra en el primer turno (carga de la pantalla)
 const MAX_TIMEOUT_STEPS = 6;         // plazos vencidos que se procesan de una vez
 
@@ -24,7 +27,7 @@ const db = () => adminClient();
 
 async function loadMatch(matchId: string): Promise<MatchRow> {
   const { data, error } = await db().from("matches")
-    .select("id, room_id, mode, state, version, turn_user, deadline, finished").eq("id", matchId).maybeSingle();
+    .select("id, room_id, mode, state, version, turn_user, deadline, finished, result").eq("id", matchId).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) throw new HttpError(404, "match_not_found");
   return data as MatchRow;
@@ -92,7 +95,11 @@ async function eventsFor(matchId: string, userId: string, since: number): Promis
     .eq("match_id", matchId).gt("seq", since).or(`for_user.is.null,for_user.eq.${userId}`)
     .order("seq", { ascending: true }).limit(MAX_EVENTS_PER_POLL);
   if (error) throw new Error(error.message);
-  const events = (data ?? []).map((r: any) => ({ seq: r.seq, kind: r.data?.kind, data: r.data?.data }));
+  const events = (data ?? []).map((r: any) => {
+    const ev: Obj = { seq: r.seq, kind: r.data?.kind, data: r.data?.data };
+    if (r.data?.s) ev.s = r.data.s;     // cambios del tablero público en ese evento (ver headless.lua)
+    return ev;
+  });
   return { events, last: events.length ? events[events.length - 1].seq : since };
 }
 
@@ -105,7 +112,42 @@ async function lastSeq(matchId: string): Promise<number> {
 
 function meta(m: MatchRow): Obj {
   return { id: m.id, room_id: m.room_id, mode: m.mode, version: m.version, finished: m.finished,
-           turn_user: m.turn_user, deadline: m.deadline, server_time: new Date().toISOString() };
+           turn_user: m.turn_user, deadline: m.deadline, result: m.result ?? null, server_time: new Date().toISOString() };
+}
+
+function leagueOf(rating: number, leagues: Obj[]): string {
+  let name = String(leagues[0]?.name ?? "Bronce");
+  let best = -1;
+  for (const l of leagues) {
+    const min = Number(l.min);
+    if (rating >= min && min > best) { best = min; name = String(l.name); }
+  }
+  return name;
+}
+
+// Sala, normas y jugadores de la partida (nombre, foto, puntuación y liga): lo que la pantalla necesita al abrir.
+async function matchContext(m: MatchRow): Promise<Obj> {
+  const [room, members, cfg] = await Promise.all([
+    db().from("rooms").select("id, code, mode, rules, bet, status").eq("id", m.room_id).maybeSingle(),
+    db().from("room_members").select("user_id, team, seat").eq("room_id", m.room_id).order("seat", { ascending: true }),
+    db().from("server_config").select("value").eq("key", "leagues").maybeSingle(),
+  ]);
+  const ids = ((members.data ?? []) as Obj[]).map((r) => r.user_id as string);
+  const [profiles, stats] = await Promise.all([
+    db().from("profiles").select("id, username, display_name, avatar_path, frame_item, title_item").in("id", ids),
+    db().from("stats_online").select("user_id, rating, wins, losses").in("user_id", ids),
+  ]);
+  const leagues = (Array.isArray(cfg.data?.value) ? cfg.data!.value : []) as Obj[];
+  const players = ((members.data ?? []) as Obj[]).map((mem) => {
+    const p = ((profiles.data ?? []) as Obj[]).find((x) => x.id === mem.user_id) ?? {};
+    const st = ((stats.data ?? []) as Obj[]).find((x) => x.user_id === mem.user_id) ?? {};
+    const rating = Number(st.rating ?? 1000);
+    return { user_id: mem.user_id, seat: mem.seat, team: mem.team, username: p.username ?? null, display_name: p.display_name ?? null,
+             avatar_path: p.avatar_path ?? null, frame_item: p.frame_item ?? null, title_item: p.title_item ?? null,
+             rating, wins: st.wins ?? 0, losses: st.losses ?? 0, league: leagueOf(rating, leagues) };
+  });
+  const r = (room.data ?? {}) as Obj;
+  return { room: { id: r.id, code: r.code, mode: r.mode, rules: r.rules ?? {}, bet: r.bet ?? 0 }, players };
 }
 
 async function opPoll(userId: string, body: Obj): Promise<Obj> {
@@ -115,8 +157,12 @@ async function opPoll(userId: string, body: Obj): Promise<Obj> {
   await requireMember(first.room_id, userId);
   const m = await loadAndAdvance(matchId);
   const handler = handlerFor(m.mode);
-  const ev = await eventsFor(matchId, userId, since);
-  return { ok: true, match: meta(m), events: ev.events, last_seq: ev.last, view: await handler.view(m.state, userId) };
+  // since = -1: solo resincronizar (sin repetir lo ya pasado)
+  const resync = body.since === -1;
+  const ev = resync ? { events: [] as Obj[], last: await lastSeq(matchId) } : await eventsFor(matchId, userId, since);
+  const out: Obj = { ok: true, match: meta(m), events: ev.events, last_seq: ev.last, view: await handler.view(m.state, userId) };
+  if (resync || since === 0) out.context = await matchContext(m);
+  return out;
 }
 
 async function opAct(userId: string, body: Obj): Promise<Obj> {
@@ -150,7 +196,9 @@ async function opAct(userId: string, body: Obj): Promise<Obj> {
     throw e;
   }
   const after = await loadMatch(matchId);
-  const ev = await eventsFor(matchId, userId, before);
+  // si el cliente indica hasta dónde ha leído, se le devuelve todo desde ahí (sin huecos si todavía no había sondeado)
+  const from = Number.isInteger(body.since) && (body.since as number) >= 0 ? Math.min(body.since as number, before) : before;
+  const ev = await eventsFor(matchId, userId, from);
   return { ok: true, match: meta(after), events: ev.events, last_seq: ev.last, view: step.view ?? await handler.view(after.state, userId) };
 }
 

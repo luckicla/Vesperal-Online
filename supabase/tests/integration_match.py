@@ -40,7 +40,8 @@ def load():
 
 def commit(m, step, finished_result=None, deadline="now() + interval '90 seconds'"):
     players = step["state"]["players"]
-    events = [{"for_user": players[e["for_side"]]["user_id"] if e.get("for_side") else None, "data": {"kind": e["kind"], "data": e["data"]}} for e in step["events"]]
+    events = [{"for_user": players[e["for_side"]]["user_id"] if e.get("for_side") else None,
+               "data": {"kind": e["kind"], "data": e["data"], **({"s": e["s"]} if e.get("s") else {})}} for e in step["events"]]
     turn = step.get("turn_user")
     res = json.dumps(finished_result) if finished_result else "null"
     script = ("select match_commit(:'m'::uuid, :ver, :'st'::jsonb, " + (f"'{turn}'::uuid" if turn else "null") + f", {deadline}, :'ev'::jsonb, :'res'::jsonb);")
@@ -63,6 +64,16 @@ while True:
     uid = m["turn_user"]
     v = call("view", json.dumps(m["state"]), uid)["view"]
     o = v["options"]; acts = []
+    if o.get("react"):
+        # ventana de instantáneos: lanza uno o pasa
+        for h in o["hand"]:
+            if h["playable"]:
+                t = random.choice(h["targets"]); acts.append({"type": "play", "index": h["index"], "uid": h["uid"], **({} if t.get("none") else {"target": t})})
+        act = random.choice(acts) if acts and random.random() > .4 else {"type": "react_pass"}
+        out = call("act", json.dumps(m["state"]), uid + "\x01" + json.dumps(act))
+        assert out["ok"], out
+        commit(m, out, None if not out["finished"] else {"winners": [out["winner_user"]], "losers": [out["loser_user"]], "reason": out["result"]["reason"]})
+        continue
     for h in o["hand"]:
         if h["playable"]:
             t = random.choice(h["targets"]); acts.append({"type": "play", "index": h["index"], "uid": h["uid"], **({} if t.get("none") else {"target": t})})
@@ -85,4 +96,15 @@ print("sala:", sql(f"select status from rooms where id = '{m['id'] and sql(f'sel
 assert m["state"]["over"] is True
 w = m["state"]["winner_user"]
 assert sql(f"select rating from stats_online where user_id = '{w}'") == "1016"
+# el resultado queda guardado para los clientes (Elo con ligas, motivo, ganador) y se puede consultar por RPC
+res = json.loads(sql(f"select result from matches where id = '{mid}'"))
+assert res["winners"] == [w] and res["mode"] == "ranked" and res["rating"]["delta"] == 16, res
+assert res["rating"]["winner"]["before"] == 1000 and res["rating"]["winner"]["after"] == 1016, res
+assert res["rating"]["winner"]["league_after"] == "Bronce", res
+via_rpc = json.loads(as_user(w, f"select match_result('{mid}');").splitlines()[-1])
+assert via_rpc["finished"] is True and via_rpc["result"]["reason"] == res["reason"], via_rpc
+# los eventos guardan la instantánea del tablero (s) y los cambios privados solo van para su dueño
+assert int(sql(f"select count(*) from match_events where match_id='{mid}' and data ? 's'")) > 50
+assert int(sql(f"select count(*) from match_events where match_id='{mid}' and data->>'kind' = 'priv' and for_user is null")) == 0
+assert int(sql(f"select count(*) from match_events where match_id='{mid}' and data->>'kind' = 'wait'")) > 10
 print("OK")

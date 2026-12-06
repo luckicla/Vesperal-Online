@@ -1,0 +1,5 @@
+save/
+rec.json
+out-*.png
+shot_*.log
+widths.lua

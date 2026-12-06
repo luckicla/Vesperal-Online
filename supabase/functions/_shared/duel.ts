@@ -3,6 +3,8 @@
 import { callLua } from "./lua.ts";
 import type { ModeHandler, Obj, StepEvent, StepResult } from "./types.ts";
 
+export const REACT_SECONDS = 12;   // = REACT_SECONDS de headless.lua
+
 // Traduce la respuesta de Lua (eventos con `for_side`) a filas con el id del usuario.
 function toStep(raw: Obj, state: Obj | undefined): StepResult {
   if (!raw.ok) return { ok: false, error: String(raw.error ?? "internal"), message: raw.message, events: [], turnUser: null, newTurn: false, finished: false };
@@ -10,7 +12,10 @@ function toStep(raw: Obj, state: Obj | undefined): StepResult {
   const events: StepEvent[] = [];
   for (const ev of (raw.events ?? []) as Obj[]) {
     const forUser = ev.for_side ? (players[ev.for_side]?.user_id ?? null) : null;
-    events.push({ for_user: forUser, data: { kind: String(ev.kind), data: ev.data ?? {} } });
+    // `s` = cambios del tablero público en ese evento (instantánea): el cliente los aplica en orden mientras anima
+    const data: StepEvent["data"] = { kind: String(ev.kind), data: ev.data ?? {} };
+    if (ev.s) data.s = ev.s;
+    events.push({ for_user: forUser, data });
   }
   const finished = raw.finished === true;
   const step: StepResult = {
@@ -57,6 +62,8 @@ export const duelHandler: ModeHandler = {
   },
 
   turnSeconds(state: Obj): number {
+    // la ventana de instantáneos del turno rival es corta y fija
+    if (state.react) return REACT_SECONDS;
     const n = Number(state.rules?.turn_seconds);
     return Number.isFinite(n) ? Math.min(300, Math.max(15, n)) : 90;
   },

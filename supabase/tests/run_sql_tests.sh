@@ -172,9 +172,20 @@ ok "queue_poll entrega"  "matched" "$(as $A "select queue_poll()->>'status';")"
 ok "queue vacía"         "idle" "$(as $A "select queue_poll()->>'status';")"
 RM=$(srv "select r.id from rooms r join room_members m on m.room_id = r.id where r.mode = 'ranked' and m.user_id = '$A' and r.status = 'playing'")
 MM=$(srv "select id from matches where room_id = '$RM'")
-R=$(srv "select match_commit('$MM', 0, '{}', null, null, '[]', '{\"winners\": [\"$A\"], \"losers\": [\"$B\"]}')")
-ok "Elo ganador +16"     "1016" "$(srv "select rating from stats_online where user_id = '$A'")"
-ok "Elo perdedor -16"    "984" "$(srv "select rating from stats_online where user_id = '$B'")"
+ok "my_active_match"     "$MM" "$(as $A "select my_active_match()->>'match_id';")"
+ok "my_active_match ajeno" "" "$(as $D "select my_active_match()->>'match_id';")"
+ok "result vacío en juego" "false" "$(as $A "select match_result('$MM')->>'finished';")"
+q -c "update stats_online set rating = 1090 where user_id = '$A'; update stats_online set rating = 1110 where user_id = '$B'" >/dev/null
+R=$(srv "select match_commit('$MM', 0, '{}', null, null, '[]', '{\"winners\": [\"$A\"], \"losers\": [\"$B\"], \"reason\": \"surrender\", \"detail\": {\"wins\": {\"p\": 1, \"e\": 0}}}')")
+ok "result guarda Elo"   "1090" "$(as $A "select match_result('$MM')->'result'->'rating'->'winner'->>'before';")"
+ok "result sube de liga" "Plata" "$(as $A "select match_result('$MM')->'result'->'rating'->'winner'->>'league_after';")"
+ok "result baja de liga" "Bronce" "$(as $B "select match_result('$MM')->'result'->'rating'->'loser'->>'league_after';")"
+ok "result motivo"       "surrender" "$(as $B "select match_result('$MM')->'result'->>'reason';")"
+ok "result ajeno"        "not_found" "$(as $D "select match_result('$MM');")"
+ok "result en la partida" "ranked" "$(srv "select result->>'mode' from matches where id = '$MM'")"
+ok "my_active_match al terminar" "" "$(as $A "select my_active_match()->>'match_id';")"
+ok "Elo ganador +17 (era el de menos puntos)" "1107" "$(srv "select rating from stats_online where user_id = '$A'")"
+ok "Elo perdedor -17"    "1093" "$(srv "select rating from stats_online where user_id = '$B'")"
 ok "queue lejana no empareja" "waiting" "$(q -c "update stats_online set rating = 1700 where user_id = '$C'" >/dev/null; as $C "select queue_join('ranked')->>'status';"; as $D "select queue_join('ranked')->>'status';")"
 as $C "select queue_leave();" >/dev/null; as $D "select queue_leave();" >/dev/null
 
