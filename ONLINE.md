@@ -115,3 +115,20 @@ Comunes a todos los modos: `bet` (0 = sin apuesta; se reparte al ganador o al eq
 - Al terminar una expedición del normal con sesión: `submit_offline_run`, y el servidor decide cuánto se acepta.
 - La primera vez que se inicia sesión con un perfil local, el servidor toma lo local con los mismos topes, una sola vez.
 - Sin conexión, el normal sigue funcionando y guarda en una cola lo pendiente de enviar.
+
+## 8. Formatos (los fija el servidor; detalle y errores en `supabase/README.md`)
+
+Todas las RPC devuelven `jsonb`; los errores llegan como HTTP 400 con `{"message": "<codigo>"}` (códigos cortos en inglés, p. ej. `insufficient_gold`). Las Edge Functions devuelven `{ok:false, error:"<codigo>"}`. Los parámetros se llaman exactamente como en la sección 4 (`"limit"`, `"where"`, `code_or_id`...).
+
+- **Ids de tienda** (`shop_items.id`): `pack:<id del juego>` (`pack:vela`), `deck:<id>` (`deck:ember`), `poker_deck:<id>` (`poker_deck:dorada`) y cosméticos `<kind>:<id>` (`frame:*`, `title:*`, `card_back:*`, `emblem:*`). `buy_pack` acepta también el id corto del juego (`vela`).
+- `get_my_state()` → `{gold, collection:[{card_id,count,foils,fullarts}], inventory:{decks:{decks:{id:true}, pokerDecks:{id:true}, mazo:[card_id], deck, poker}, cosmetics:{owned:{frame:{id:true},title,card_back,emblem}, equipped:{card_back,emblem}}}, settings:{data}, profile:{id,username,display_name,avatar_path,frame_item,title_item}, stats:{rating,wins,losses,league}, imported, daily, server_time}`.
+- `buy_pack(pack_id)` → `{pack, price, cards:[{id,new,gold,foil,full,rarity}], gold_back, gold}` (`gold` = saldo tras la compra; las cartas ya vienen ordenadas, la mejor la última).
+- `buy_item(item_id)` → `{item, price, gold}`.
+- `save_inventory(decks)`: `decks = {mazo:[card_id], deck, poker}`. Las barajas compradas (`decks`, `pokerDecks`) solo las cambia el servidor. `save_settings(data)`: objeto de hasta 16 KB.
+- `import_local_profile(collection, gold, decks)`: una sola vez por cuenta (`profiles.imported_at`). `collection` = `{card_id: copias}` o la lista de `get_my_state`; `decks` = `{decks:{id:true}, pokerDecks:{id:true}, mazo:[...]}`. Con topes (5000 de oro, 3 copias por carta, 80 cartas distintas).
+- `submit_offline_run(run_id, rewards)`: `rewards = {gold, cards:{card_id:1}}` → `{run_id, duplicate, applied:{gold,cards}, clamped, gold, daily}`.
+- `search_users(prefix, "limit")` → `[{id, username, display_name, avatar_path, presence, friendship, is_friend}]`. `friends_list()` → `[{user_id, username, display_name, avatar_path, status, direction, presence, joinable}]`. `presence` = `{where, detail, room_id, updated_at}` (`offline` si hace más de 45 s del último latido).
+- `room_*`, `room_state` → `{room:{id,code,mode,host,rules,bet,status,max_players}, members:[{user_id,username,display_name,avatar_path,team,seat,ready,is_host,presence}], match_id, tournament_id, my_match_id, escrow_total, server_time}`. `room_start` pasa la sala a `playing` y crea `matches` (o `tournaments`).
+- `queue_join/queue_poll/queue_leave` → `{status:'idle'|'waiting'|'matched', room_id, match_id}`.
+- Edge `match`: `{op:"poll", match_id, since}` → `{ok, match, events:[{seq,kind,data}], last_seq, view}`; `{op:"act", match_id, version, action}` → igual. Acciones del duelo: `{type:"play",index,uid?,target?}`, `{type:"poker_swap",idx:[...]}`, `{type:"poker_play"}`, `{type:"poker_revert"}`, `{type:"end_turn"}`, `{type:"surrender"}`. Los lados son `"p"` y `"e"` (`view.you` dice cuál eres); `view.options` lista lo que puedes hacer ahora (cartas jugables con sus objetivos válidos).
+- Edge `tournament`: `{op:"advance", tournament_id}` → `{ok, tournament:{id, room_id, format, seeding, round, finished, champion, bracket}}`.

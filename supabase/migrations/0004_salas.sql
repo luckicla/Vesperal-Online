@@ -666,7 +666,7 @@ declare
   v_room   public.rooms%rowtype;
   v_seq    bigint;
   v_ev     jsonb;
-  v_fin    boolean := p_result is not null;
+  v_fin    boolean := p_result is not null and jsonb_typeof(p_result) = 'object';   -- un JSON null cuenta como «sin resultado»
   v_win    uuid[];
   v_los    uuid[];
   v_pay    jsonb := null;
