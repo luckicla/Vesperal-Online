@@ -13,12 +13,13 @@ export interface MatchRow {
   turn_user: string | null;
   deadline: string | null;
   finished: boolean;
+  result?: Obj | null;         // al terminar: quién gana, Elo, premio (lo guarda match_commit)
 }
 
 // Evento para guardar en match_events (for_user null = todos)
 export interface StepEvent {
   for_user: string | null;
-  data: { kind: string; data: unknown };
+  data: { kind: string; data: unknown; s?: unknown };
 }
 
 // Resultado de un paso del motor de un modo (iniciar, actuar o agotar el tiempo)
