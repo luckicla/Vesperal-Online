@@ -1,0 +1,8 @@
+# Generados por scripts/sync-lua.sh (copia del juego de luckicla/Vesperal)
+supabase/functions/_shared/lua/game/
+supabase/functions/_shared/lua/bundle.ts
+supabase/.temp/
+supabase/.branches/
+.env
+.env.*
+node_modules/

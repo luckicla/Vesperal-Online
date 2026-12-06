@@ -35,7 +35,7 @@ insert into public.server_config (key, value) values
   -- Topes de submit_offline_run (ver README). Día = día UTC.
   ('offline_caps', '{"gold_per_run": 1500, "cards_per_run": 12, "high_rarity_per_run": 4, "gold_per_day": 5000, "cards_per_day": 40, "runs_per_day": 30}'),
   -- Topes de import_local_profile (una sola vez por cuenta).
-  ('import_caps', '{"gold": 5000, "count_per_card": 99, "foils_per_card": 20}'),
+  ('import_caps', '{"gold": 5000, "count_per_card": 3, "foils_per_card": 1, "distinct_cards": 80, "high_rarity_cards": 20}'),
   ('max_bet', '1000'),
   -- Modos que ya se pueden empezar (los demás se pueden crear y preparar en la sala, pero room_start los rechaza).
   ('modes_enabled', '["duel", "ranked", "tournament"]'),
