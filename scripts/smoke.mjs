@@ -1,6 +1,8 @@
 // Prueba de punta a punta contra el proyecto real de Supabase (la lanza .github/workflows/smoke.yml).
 // Crea dos usuarios de prueba (API admin, correo confirmado), inicia sesión con la clave publishable, recorre las RPC
-// y las Edge Functions y, pase lo que pase, borra los usuarios al final.
+// y las Edge Functions; después prueba las cuentas con NOMBRE DE USUARIO y contraseña (registro con la publishable,
+// entrar por nombre y en mayúsculas, nombre repetido o inválido, username_available, añadir un correo real) y, pase lo
+// que pase, borra todos los usuarios de prueba al final.
 // Entorno: SUPABASE_URL, SUPABASE_ANON_KEY (publishable, sb_publishable_...), SUPABASE_SERVICE_ROLE_KEY (secret, sb_secret_...).
 // El log NO imprime claves ni tokens: todo lo sensible se enmascara con ::add-mask:: y solo se escriben resúmenes.
 import { randomBytes } from "node:crypto";
@@ -46,6 +48,16 @@ const users = ["a", "b"].map((k) => ({
 }));
 const [A, B] = users;
 
+// --- cuentas con nombre de usuario (el cliente deriva este correo interno del nombre; ver ONLINE.md §2)
+const INTERNAL = "u.vesperal.invalid";
+const internalEmail = (name) => `${name.trim().toLowerCase()}@${INTERNAL}`;
+const accounts = [];            // cuentas creadas con el alta pública (se borran al final)
+const attempted = new Set();    // correos internos de altas que deben fallar: no puede quedar ningún usuario
+const signup = (email, password, username) =>
+  http("POST", "/auth/v1/signup", { key: PUB, body: { email, password, data: username === undefined ? {} : { username } } });
+const login = (email, password) => http("POST", "/auth/v1/token?grant_type=password", { key: PUB, body: { email, password } });
+const anonRpc = (name, args = {}) => http("POST", `/rest/v1/rpc/${name}`, { key: PUB, body: args });
+
 async function cleanup() {
   step("Limpieza: borrar usuarios de prueba");
   for (const u of users) {
@@ -55,11 +67,21 @@ async function cleanup() {
     const p = await http("GET", `/rest/v1/profiles?id=eq.${u.id}&select=id`, { key: SEC });
     check(p.status === 200 && Array.isArray(p.data) && p.data.length === 0, `perfil de ${u.k} borrado en cascada`, JSON.stringify(p.data).slice(0, 100));
   }
-  // por si algún alta quedó a medias
-  const list = await admin("GET", "/auth/v1/admin/users?per_page=200");
-  const left = (list.data?.users || []).filter((x) => (x.email || "").startsWith(`smoke-${tag}-`));
+  for (const u of accounts) {
+    if (!u.id) continue;
+    const r = await admin("DELETE", `/auth/v1/admin/users/${u.id}`);
+    check(r.status === 200, `cuenta ${u.k} borrada`, errOf(r));
+    const p = await http("GET", `/rest/v1/profiles?id=eq.${u.id}&select=id`, { key: SEC });
+    check(p.status === 200 && Array.isArray(p.data) && p.data.length === 0, `perfil de ${u.k} borrado en cascada`, JSON.stringify(p.data).slice(0, 100));
+  }
+  // por si algún alta quedó a medias (o un alta que debía fallar creó algo)
+  const list = await admin("GET", "/auth/v1/admin/users?per_page=1000");
+  const mine = (e) => e.startsWith(`smoke-${tag}-`) || attempted.has(e);
+  const left = (list.data?.users || []).filter((x) => mine((x.email || "").toLowerCase()));
   for (const x of left) await admin("DELETE", `/auth/v1/admin/users/${x.id}`);
   check(left.length === 0, "sin restos de usuarios de prueba", left.length);
+  const pf = await http("GET", `/rest/v1/profiles?username=like.smk${tag}*&select=id`, { key: SEC });
+  check(pf.status === 200 && Array.isArray(pf.data) && pf.data.length === 0, "sin perfiles de prueba por nombre", JSON.stringify(pf.data).slice(0, 100));
 }
 
 async function main() {
@@ -165,6 +187,112 @@ async function main() {
   check(r.status === 200 && r.data?.match?.finished === true, "poll de A: partida terminada", `${r.status} ${errOf(r)}`);
   r = await rpc(A, "get_my_state");
   check(r.status === 200 && r.data?.stats?.wins === 1, "A suma una victoria", JSON.stringify(r.data?.stats));
+
+  await accountFlow();
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+async function accountFlow() {
+  const pw = mask(randomBytes(12).toString("base64url") + "aA1");
+  const pw2 = mask(randomBytes(12).toString("base64url") + "bB2");
+  const typed = `Smk${tag}-Z`;                          // como lo escribe la persona (mayúsculas y guion)
+  const lower = typed.toLowerCase();
+  const C = { k: "cuenta", id: null, token: null, name: typed, email: internalEmail(typed), password: pw };
+  accounts.push(C);
+  let r;
+
+  step("Cuentas con nombre: username_available (solo con la publishable, sin sesion)");
+  r = await anonRpc("username_available", { name: typed });
+  check(r.status === 200 && r.data?.available === true, "nombre libre -> available", `${r.status} ${errOf(r)}`);
+  check(r.data && Object.keys(r.data).sort().join() === "available,reason", "la respuesta solo lleva available y reason", Object.keys(r.data || {}).join());
+  r = await anonRpc("username_available", { name: "ab" });
+  check(r.status === 200 && r.data?.available === false && r.data?.reason === "invalid", "nombre de 2 letras -> invalid", JSON.stringify(r.data));
+  r = await anonRpc("username_available", { name: "mal nombre!" });
+  check(r.status === 200 && r.data?.reason === "invalid", "nombre con espacio y simbolo -> invalid", JSON.stringify(r.data));
+  r = await anonRpc("username_available", { name: "Admin" });
+  check(r.status === 200 && r.data?.available === false && r.data?.reason === "unavailable", "nombre reservado -> unavailable", JSON.stringify(r.data));
+  r = await anonRpc("username_available", { name: A.name });
+  check(r.status === 200 && r.data?.available === false && r.data?.reason === "unavailable", "nombre ya usado -> unavailable", JSON.stringify(r.data));
+  r = await http("POST", "/rest/v1/rpc/login_email", { key: PUB, body: { name: "nadie-" + tag, password: pw } });
+  check(r.status === 200 && r.data?.ok === false && !("email" in (r.data || {})), "login_email de un nombre inexistente no da nada", JSON.stringify(r.data));
+
+  step("Registro con nombre y contrasena (publishable, sin correo real)");
+  attempted.add(internalEmail("x" + tag + "-corta"));
+  r = await signup(internalEmail("x" + tag + "-corta"), "corta1", "x" + tag + "-corta");
+  check(r.status >= 400 && r.status < 500, "contrasena de 6 caracteres rechazada (minimo 8)", `${r.status} ${errOf(r)}`);
+  r = await signup(C.email, pw, typed);
+  if (!check(r.status === 200 && r.data?.access_token, "alta con nombre: sesion inmediata (sin confirmar correo)", `${r.status} ${errOf(r)}`)) throw new Error("no se pudo crear la cuenta");
+  C.id = r.data.user?.id || r.data.id;
+  C.token = mask(r.data.access_token);
+  mask(r.data.refresh_token);
+  check(!!C.id, "el alta devuelve el usuario", JSON.stringify(Object.keys(r.data || {})));
+  r = await rpc(C, "get_my_state");
+  check(r.status === 200 && r.data?.profile?.username === lower, "el nombre queda reclamado en el alta (en minusculas)", `${r.data?.profile?.username}`);
+  check(r.data?.profile?.display_name === typed, "se muestra como lo escribio (mayusculas incluidas)", `${r.data?.profile?.display_name}`);
+  check(r.data?.gold === 150 && (r.data?.collection || []).length > 0, "cuenta nueva con 150 de oro y coleccion de regalo", `${r.data?.gold}`);
+  r = await anonRpc("username_available", { name: typed.toUpperCase() });
+  check(r.status === 200 && r.data?.available === false, "tras el alta el nombre ya no esta libre (da igual la caja)", JSON.stringify(r.data));
+
+  step("Entrar con el nombre (el cliente lo convierte al correo interno)");
+  r = await login(internalEmail(lower), pw);
+  check(r.status === 200 && r.data?.access_token, "entrar con el nombre en minusculas", `${r.status} ${errOf(r)}`);
+  mask(r.data?.access_token); mask(r.data?.refresh_token);
+  r = await login(internalEmail(typed.toUpperCase()), pw);
+  check(r.status === 200 && r.data?.access_token, "entrar con el nombre EN MAYUSCULAS", `${r.status} ${errOf(r)}`);
+  mask(r.data?.access_token); mask(r.data?.refresh_token);
+  r = await login(C.email, "contrasena-equivocada");
+  check(r.status === 400 && /invalid/i.test(JSON.stringify(r.data)), "contrasena equivocada -> invalid_credentials", `${r.status} ${errOf(r)}`);
+  r = await anonRpc("login_email", { name: typed.toUpperCase(), password: pw });
+  check(r.status === 200 && r.data?.ok === true && r.data?.email === C.email, "login_email: nombre + contrasena correctos -> su correo", `${r.status} ${errOf(r)}`);
+  r = await anonRpc("login_email", { name: lower, password: "contrasena-equivocada" });
+  check(r.status === 200 && r.data?.ok === false && !("email" in (r.data || {})), "login_email con contrasena mala -> nada", JSON.stringify(r.data));
+
+  step("Nombre repetido o invalido: el alta falla y no queda nada");
+  const dup = await signup(internalEmail(typed.toUpperCase()), pw2, typed.toUpperCase());
+  check(dup.status >= 400 && !dup.data?.access_token, "nombre repetido (otra caja) rechazado", `${dup.status} ${errOf(dup)}`);
+  r = await login(C.email, pw2);
+  check(r.status === 400, "el alta repetida no cambio la contrasena de la cuenta original", `${r.status}`);
+  r = await login(C.email, pw);
+  check(r.status === 200, "la cuenta original sigue entrando con su contrasena", `${r.status}`);
+  mask(r.data?.access_token); mask(r.data?.refresh_token);
+  for (const [bad, why] of [["ab", "demasiado corto"], ["admin", "reservado"], ["Vesperal", "reservado (marca)"], [`mal!${tag}`, "caracter no permitido"], ["x".repeat(17), "mas de 16 caracteres"]]) {
+    attempted.add(internalEmail(bad));
+    r = await signup(internalEmail(bad), pw, bad);
+    check(r.status >= 400 && !r.data?.access_token, `nombre ${why} rechazado`, `${r.status} ${errOf(r)}`);
+  }
+  r = await http("GET", `/rest/v1/profiles?username=in.(ab,admin,vesperal)&select=id`, { key: SEC });
+  check(r.status === 200 && Array.isArray(r.data) && r.data.length === 0, "no se creo ningun perfil con esos nombres", JSON.stringify(r.data).slice(0, 80));
+
+  step("Nadie se pone el correo interno de otra persona");
+  r = await http("PUT", "/auth/v1/user", { key: PUB, token: C.token, body: { email: internalEmail("otro-" + tag) } });
+  check(r.status >= 400, "cambiar el correo a uno interno ajeno se rechaza", `${r.status} ${errOf(r)}`);
+
+  step("Cuenta antigua (correo real): el nombre tambien sirve para entrar");
+  r = await anonRpc("login_email", { name: A.name.toUpperCase(), password: A.password });
+  check(r.status === 200 && r.data?.ok === true && r.data?.email === A.email, "login_email resuelve el correo real con nombre + contrasena", `${r.status} ${errOf(r)}`);
+
+  step("Anadir un correo real despues (auth update user)");
+  const real = `smoke-${tag}-real@example.com`;
+  r = await http("PUT", "/auth/v1/user", { key: PUB, token: C.token, body: { email: real } });
+  check(r.status === 200, "update user con un correo real", `${r.status} ${errOf(r)}`);
+  r = await http("GET", "/auth/v1/user", { key: PUB, token: C.token });
+  const now = r.data?.email, pending = r.data?.new_email;
+  console.log(`  info correo de la cuenta tras el cambio: ${now === real ? "el real (cambio inmediato)" : now === C.email ? "sigue el interno" + (pending ? " y hay uno pendiente de confirmar" : "") : "otro"}`);
+  if (check(now === real, "el correo real queda como correo de la cuenta (sin confirmar por correo)", `email=${now === C.email ? "interno" : "otro"} pendiente=${!!pending}`)) {
+    r = await login(real, pw);
+    check(r.status === 200, "entrar con el correo real", `${r.status} ${errOf(r)}`);
+    mask(r.data?.access_token); mask(r.data?.refresh_token);
+    r = await login(C.email, pw);
+    check(r.status === 400, "el correo interno ya no entra (la cuenta usa el real)", `${r.status}`);
+    r = await anonRpc("login_email", { name: typed.toUpperCase(), password: pw });
+    check(r.status === 200 && r.data?.ok === true && r.data?.email === real, "el NOMBRE sigue sirviendo: login_email da el correo real", `${r.status} ${errOf(r)}`);
+    r = await login(r.data?.email || real, pw);
+    check(r.status === 200, "entrar con el correo que devuelve login_email", `${r.status} ${errOf(r)}`);
+    mask(r.data?.access_token); mask(r.data?.refresh_token);
+    r = await anonRpc("username_available", { name: typed });
+    check(r.status === 200 && r.data?.available === false, "el nombre sigue reservado tras cambiar de correo", JSON.stringify(r.data));
+    attempted.add(C.email);   // el correo interno quedo libre: no debe existir ningun usuario con el
+  }
 }
 
 let fatal = null;

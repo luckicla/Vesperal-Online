@@ -234,5 +234,63 @@ ok "bote no se reparte en partida hija" "80" "$(srv "select sum(amount) from esc
 ok "bote al campeón"    "1060" "$(srv "select (escrow_settle('$TR', array['$B'::uuid])->>'pot')::int + 980 from (select 1) z")"
 ok "maintenance"        "matches_closed" "$(srv "select maintenance()")"
 
+# --- cuenta con nombre y contraseña (0016): correo interno u.vesperal.invalid
+anon() { psql -qX -At -d $DB -v ON_ERROR_STOP=1 2>&1 <<SQL | grep -v -E '^(BEGIN|SET|COMMIT|ROLLBACK)$' | sed 's/^ERROR:  //' | head -1
+begin; set local role anon;
+$*
+commit;
+SQL
+}
+N1=aaaaaaaa-0000-0000-0000-000000000001
+N2=aaaaaaaa-0000-0000-0000-000000000002
+ok "disponible libre"    "true" "$(anon "select username_available('Nuevo-1')->>'available';")"
+ok "disponible corto"    "invalid" "$(anon "select username_available('ab')->>'reason';")"
+ok "disponible simbolo"  "invalid" "$(anon "select username_available('a b!')->>'reason';")"
+ok "disponible 17 car."  "invalid" "$(anon "select username_available('abcdefghijklmnopq')->>'reason';")"
+ok "disponible solo -_"  "invalid" "$(anon "select username_available('---')->>'reason';")"
+ok "disponible reservado" "unavailable" "$(anon "select username_available('Admin')->>'reason';")"
+ok "disponible a_d-min"  "unavailable" "$(anon "select username_available('a_d-min')->>'reason';")"
+ok "disponible provis."  "unavailable" "$(anon "select username_available('u_0123abcd')->>'reason';")"
+ok "disponible ocupado"  "unavailable" "$(anon "select username_available('ALICE')->>'reason';")"
+ok "disponible sin datos" "2" "$(anon "select count(*) from jsonb_object_keys(username_available('alice'));")"
+q -c "insert into auth.users(id, email, encrypted_password, raw_user_meta_data) values ('$N1', 'nuevo-1@u.vesperal.invalid', extensions.crypt('clave-larga-1', extensions.gen_salt('bf', 10)), '{\"username\":\"Nuevo-1\"}')" >/dev/null
+ok "alta con nombre"     "nuevo-1" "$(srv "select username from profiles where id = '$N1'")"
+ok "nombre como se escribió" "Nuevo-1" "$(srv "select display_name from profiles where id = '$N1'")"
+ok "alta: monedero"      "150" "$(srv "select gold from wallets where user_id = '$N1'")"
+ok "alta: colección"     "25" "$(srv "select count(*) from collections where user_id = '$N1'")"
+ok "ya no disponible"    "unavailable" "$(anon "select username_available('NUEVO-1')->>'reason';")"
+ok "alta nombre repetido" "username_taken" "$(srv "insert into auth.users(id, email, raw_user_meta_data) values ('$N2', 'nuevo-1@u.vesperal.invalid', '{}')")"
+ok "alta repetido: sin usuario" "0" "$(srv "select count(*) from auth.users where id = '$N2'")"
+ok "alta nombre ocupado (alice)" "username_taken" "$(srv "insert into auth.users(id, email) values ('$N2', 'alice@u.vesperal.invalid')")"
+ok "alta nombre corto"   "invalid_username" "$(srv "insert into auth.users(id, email) values ('$N2', 'ab@u.vesperal.invalid')")"
+ok "alta nombre raro"    "invalid_username" "$(srv "insert into auth.users(id, email) values ('$N2', 'a.b@u.vesperal.invalid')")"
+ok "alta reservado"      "username_reserved" "$(srv "insert into auth.users(id, email) values ('$N2', 'vesperal@u.vesperal.invalid')")"
+ok "alta sin perfiles huérfanos" "0" "$(srv "select count(*) from profiles where id = '$N2'")"
+ok "alta con correo real conserva el flujo" "u_" "$(srv "insert into auth.users(id, email) values ('$N2', 'real@example.com')" >/dev/null; srv "select left(username, 2) from profiles where id = '$N2'")"
+# nadie se pone a mano un correo interno ajeno
+ok "correo interno ajeno" "invalid_email" "$(srv "update auth.users set email = 'zzz@u.vesperal.invalid' where id = '$N2'")"
+ok "correo interno de otro" "invalid_email" "$(srv "update auth.users set email = 'nuevo-1@u.vesperal.invalid' where id = '$N2'")"
+srv "update auth.users set email = 'otro@example.com' where id = '$N2'" >/dev/null
+ok "correo real a mano"  "otro@example.com" "$(srv "select email from auth.users where id = '$N2'")"
+# renombrar: con correo interno no; con correo real sí
+ok "cuenta con nombre no renombra" "username_fixed" "$(as $N1 "select claim_username('otro-nombre');")"
+ok "misma identidad ok"  "nuevo-1" "$(as $N1 "select claim_username('Nuevo-1')->>'username';")"
+# entrar por nombre cuando el correo ya no es el interno
+ok "login_email correcto" "nuevo-1@u.vesperal.invalid" "$(anon "select login_email('NUEVO-1', 'clave-larga-1')->>'email';")"
+q -c "update auth.users set email = 'real-1@example.com' where id = '$N1'" >/dev/null
+ok "con correo real, nombre sigue" "real-1@example.com" "$(anon "select login_email('Nuevo-1', 'clave-larga-1')->>'email';")"
+ok "login_email clave mala" "false" "$(anon "select login_email('nuevo-1', 'otra-clave')->>'ok';")"
+ok "login_email sin cuenta" "false" "$(anon "select login_email('nadie-aqui', 'clave-larga-1')->>'ok';")"
+ok "login_email sin cuenta: misma forma" "$(anon "select login_email('nuevo-1', 'x')::text;")" "$(anon "select login_email('nadie-aqui', 'x')::text;")"
+for i in 1 2 3 4 5 6; do anon "select login_email('nuevo-1', 'mala$i');" >/dev/null; done
+ok "login_email bloquea"  "locked" "$(anon "select login_email('nuevo-1', 'clave-larga-1')->>'reason';")"
+q -c "delete from login_throttle" >/dev/null
+ok "login_email tras desbloqueo" "true" "$(anon "select login_email('nuevo-1', 'clave-larga-1')->>'ok';")"
+ok "throttle no legible" "permission denied" "$(as $N1 "select * from login_throttle;")"
+ok "ayudantes internos cerrados" "permission denied" "$(anon "select _username_error('abc');")"
+ok "con correo real sí renombra" "nuevo-2" "$(as $N1 "select claim_username('Nuevo-2')->>'username';")"
+ok "renombre libera el viejo" "true" "$(anon "select username_available('nuevo-1')->>'available';")"
+ok "claim con guion"     "ana-maria" "$(as $C "select claim_username('Ana-Maria')->>'username';")"
+
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 [ $FAIL -eq 0 ]

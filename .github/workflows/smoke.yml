@@ -1,7 +1,7 @@
 name: Smoke
 
 # Prueba de punta a punta contra el proyecto real: usuarios de prueba (se borran al final), sesión con la clave
-# publishable, RPC, amistad, presencia, sala de duelo y partida con la Edge Function `match`. Solo se lanza a mano.
+# publishable, cuentas con nombre de usuario y contraseña, RPC, amistad, presencia, sala de duelo y partida con la Edge Function `match`. Solo se lanza a mano.
 # Secretos: SUPABASE_URL, SUPABASE_ANON_KEY (publishable) y SUPABASE_SERVICE_ROLE_KEY (secret, solo para el alta/baja de usuarios de prueba).
 on:
   workflow_dispatch:

@@ -1,6 +1,7 @@
 name: Supabase
 
-# Aplica las migraciones, despliega las Edge Functions y deja la autenticación como pide el proyecto (solo correo).
+# Aplica las migraciones, despliega las Edge Functions y deja la autenticación como pide el proyecto (nombre de usuario y
+# contraseña sin confirmar correo; correo opcional).
 # Secretos necesarios (Settings > Secrets and variables > Actions):
 #   SUPABASE_ACCESS_TOKEN       token personal de Supabase (https://supabase.com/dashboard/account/tokens)
 #   SUPABASE_PROJECT_REF        referencia del proyecto (la parte «xxxx» de https://xxxx.supabase.co)
@@ -87,5 +88,5 @@ jobs:
           supabase secrets set --env-file "$envfile" --remote="$SUPABASE_PROJECT_REF" --yes
           rm -f "$envfile"
 
-      - name: Autenticación solo con correo (sin GitHub; redirección del launcher)
+      - name: Autenticación (sin confirmar correo, contraseña mínima 8, sin GitHub; redirección del launcher)
         run: scripts/auth-config.sh

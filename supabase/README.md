@@ -5,7 +5,7 @@ Implementa la fase 1 del contrato [ONLINE.md](../ONLINE.md): base de datos con R
 ```
 supabase/
   config.toml                 CLI de Supabase (local y enlace)
-  migrations/0001..0007_*.sql tablas, RLS, Storage, RPC por tema
+  migrations/0001..0008, 0016_*.sql tablas, RLS, Storage, RPC por tema
   seed.sql                    objetos de la tienda con los precios del juego (generado)
   functions/match/            partidas (poll / act)
   functions/tournament/       torneos (advance)
@@ -21,7 +21,7 @@ supabase/
 ## Desplegar
 
 1. Crear el proyecto en Supabase y, en el repo, añadir los secretos `SUPABASE_URL`, `SUPABASE_ANON_KEY` (publishable), `SUPABASE_SERVICE_ROLE_KEY` (secret, `sb_secret_...`), `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF` y `SUPABASE_DB_PASSWORD` (opcional `VESPERAL_REPO_TOKEN` si luckicla/Vesperal es privado).
-2. Push a `main` que toque `supabase/**` (o `workflow_dispatch`): el workflow clona luckicla/Vesperal, ejecuta `scripts/sync-lua.sh`, prueba el motor Lua, aplica las migraciones con `supabase db push --include-seed`, despliega las funciones con `--no-verify-jwt`, guarda la clave secreta como secreto `SB_SECRET_KEY` y deja Auth solo con correo (`scripts/auth-config.sh`: redirección `http://localhost:51735/callback`, GitHub desactivado).
+2. Push a `main` que toque `supabase/**` (o `workflow_dispatch`): el workflow clona luckicla/Vesperal, ejecuta `scripts/sync-lua.sh`, prueba el motor Lua, aplica las migraciones con `supabase db push --include-seed`, despliega las funciones con `--no-verify-jwt`, guarda la clave secreta como secreto `SB_SECRET_KEY` y deja Auth como pide el proyecto (`scripts/auth-config.sh`: redirección `http://localhost:51735/callback`, GitHub desactivado, **sin confirmación de correo** y contraseña mínima 8, para las cuentas con nombre de usuario).
 3. Prueba real: lanzar a mano el workflow `Smoke` (`scripts/smoke.mjs`). En el panel, si se desea, `pg_cron` (Database > Extensions): las migraciones programan solas `maintenance()` cada 5 minutos y la rotación de la tienda a las 00:05 UTC cuando existe. Sin `pg_cron`, `get_shop()` crea la rotación del día al vuelo y `select public.maintenance()` se puede lanzar a mano o desde otra tarea.
 
 En local: `scripts/sync-lua.sh <checkout de luckicla/Vesperal>`, `supabase start`, `supabase db reset` (aplica migraciones y seed) y `supabase functions serve`.
@@ -44,7 +44,7 @@ Las Edge Functions (TypeScript/Deno) se revisaron con `tsc --strict` contra decl
 
 ## Errores
 
-RPC: HTTP 400 `{"code":"P0001","message":"<codigo>"}`. Códigos frecuentes: `not_authenticated`, `insufficient_gold`, `not_found`, `not_member`, `not_host`, `already_in_match`, `room_full`, `room_not_lobby`, `players_not_ready`, `mode_not_available`, `deck_invalid`, `already_owned`, `daily_run_limit`, `already_imported`, `version_mismatch`. Edge Functions: `{ok:false, error:"<codigo>", ...}` con HTTP 400/401/403/404/409/501.
+RPC: HTTP 400 `{"code":"P0001","message":"<codigo>"}`. Códigos frecuentes: `not_authenticated`, `insufficient_gold`, `not_found`, `not_member`, `not_host`, `already_in_match`, `room_full`, `room_not_lobby`, `players_not_ready`, `mode_not_available`, `deck_invalid`, `already_owned`, `daily_run_limit`, `already_imported`, `version_mismatch`; de cuenta: `invalid_username`, `username_reserved`, `username_taken`, `username_fixed`, `invalid_email`. Edge Functions: `{ok:false, error:"<codigo>", ...}` con HTTP 400/401/403/404/409/501.
 
 ## Tablas y permisos
 
@@ -52,13 +52,15 @@ Las del contrato (sección 3) más internas: `server_config` (topes y modos acti
 
 Storage: bucket público `avatars` (PNG, máx. 512 KB). Cada uno escribe solo el objeto `<uid>.png` (`profiles.avatar_path = 'avatars/<uid>.png'`, es decir bucket/objeto; URL pública: `<url>/storage/v1/object/public/avatars/<uid>.png`).
 
-Al registrarse, un trigger crea perfil (nombre provisional `u_xxxxxxxx`, o el de `user_metadata.username` si es válido y está libre), monedero con 150 de oro, la colección de regalo del juego (`logic/mazo.lua` GIFT: 26 cartas, y el mazo inicial de 17), inventario (barajas `starter` y `clasica`), ajustes, estadísticas (rating 1000) y presencia.
+Al registrarse, un trigger crea perfil (con un correo interno `<nombre>@u.vesperal.invalid`, el nombre sale del correo y si no vale o está ocupado el alta falla entera; con un correo real, nombre provisional `u_xxxxxxxx`, o el de `user_metadata.username` si es válido y está libre), monedero con 150 de oro, la colección de regalo del juego (`logic/mazo.lua` GIFT: 26 cartas, y el mazo inicial de 17), inventario (barajas `starter` y `clasica`), ajustes, estadísticas (rating 1000) y presencia.
 
 ## RPC
 
 | RPC | Qué hace |
 |---|---|
-| `claim_username(name)` | Nombre único 3-16 `a-z0-9_`; reservados prohibidos; cambio cada 7 días (el primero, libre). |
+| `claim_username(name)` | Nombre único 3-16 `a-z0-9_-`; reservados prohibidos; cambio cada 7 días (el primero, libre). Las cuentas con correo interno no cambian de nombre (`username_fixed`) hasta que añaden un correo real. |
+| `username_available(name)` *(0016, también `anon`)* | `{available, reason: null \| 'invalid' \| 'unavailable'}`: comprobación en vivo antes de registrar. No distingue ocupado de reservado ni da datos de nadie. |
+| `login_email(name, password)` *(0016, también `anon`)* | `{ok: true, email}` solo si el nombre y la contraseña son correctos (para entrar por nombre cuando la cuenta ya tiene un correo real); si no, `{ok:false}` igual exista o no el nombre. 8 fallos seguidos bloquean el nombre 15 min (`reason: 'locked'`). |
 | `search_users(prefix, "limit")` | Prefijo (mín. 2 letras, máx. 20) con índice; devuelve presencia y relación de amistad. Oculta a quien te ha bloqueado. |
 | `get_profile(user_id)` | Perfil público con estadísticas, liga y presencia. |
 | `leaderboard("limit","offset")` *(extra)* | Clasificación por rating. Ligas: Bronce <1100, Plata 1100, Oro 1300, Arcano 1500, Eclipse 1700. |
