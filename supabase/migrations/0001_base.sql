@@ -58,6 +58,7 @@ create table public.profiles (
   frame_item          text,
   title_item          text,
   username_changed_at timestamptz,
+  imported_at         timestamptz,      -- import_local_profile solo funciona una vez por cuenta
   created_at          timestamptz not null default now(),
   constraint profiles_username_format check (username::text ~ '^[a-z0-9_]{3,16}$'),
   constraint profiles_display_name_len check (display_name is null or char_length(display_name) between 1 and 32),

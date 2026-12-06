@@ -1,6 +1,6 @@
 -- Vesperal Online · 0006 · Sincronización con el juego normal
 -- RPC: get_my_state(), save_settings(data), save_inventory(decks), submit_offline_run(run_id, rewards),
---      import_local_profile(data) [extra], equip_cosmetic(kind, item_id) [extra]
+--      import_local_profile(collection, gold, decks) [extra], equip_cosmetic(kind, item_id) [extra]
 -- Errores: not_authenticated, invalid_data, data_too_large, invalid_deck, not_owned, invalid_run_id, daily_run_limit,
 --   already_imported, invalid_kind
 
@@ -19,8 +19,10 @@ language sql stable security definer set search_path = public, extensions as $$
 $$;
 revoke all on function public._offline_today(uuid) from public, anon, authenticated;
 
--- get_my_state(): todo lo del jugador de golpe. Los mapas colección/foils/fullarts son como en el perfil del juego
--- ({card_id: copias}).
+-- get_my_state(): todo lo del jugador de golpe.
+--   {gold, collection: [{card_id, count, foils, fullarts}], inventory: {decks: {decks, pokerDecks, mazo, deck, poker}, cosmetics},
+--    settings: {data}, profile: {id, username, display_name, avatar_path, frame_item, title_item},
+--    stats: {rating, wins, losses, league}, imported, daily, server_time}
 create or replace function public.get_my_state() returns jsonb
 language plpgsql stable security definer set search_path = public, extensions as $$
 declare
@@ -28,18 +30,17 @@ declare
   v_out jsonb;
 begin
   select jsonb_build_object(
-    'user', jsonb_build_object('id', p.id, 'username', p.username::text, 'display_name', p.display_name,
-                               'avatar_path', p.avatar_path, 'frame_item', p.frame_item, 'title_item', p.title_item),
+    'profile', jsonb_build_object('id', p.id, 'username', p.username::text, 'display_name', p.display_name,
+                                  'avatar_path', p.avatar_path, 'frame_item', p.frame_item, 'title_item', p.title_item),
     'gold', coalesce((select w.gold from public.wallets w where w.user_id = v_me), 0),
-    'collection', coalesce((select jsonb_object_agg(k.card_id, k.count) from public.collections k where k.user_id = v_me and k.count > 0), '{}'::jsonb),
-    'foils', coalesce((select jsonb_object_agg(k.card_id, k.foils) from public.collections k where k.user_id = v_me and k.foils > 0), '{}'::jsonb),
-    'fullarts', coalesce((select jsonb_object_agg(k.card_id, k.fullarts) from public.collections k where k.user_id = v_me and k.fullarts > 0), '{}'::jsonb),
+    'collection', coalesce((select jsonb_agg(jsonb_build_object('card_id', k.card_id, 'count', k.count, 'foils', k.foils, 'fullarts', k.fullarts)
+                                              order by k.card_id)
+                              from public.collections k where k.user_id = v_me and (k.count > 0 or k.foils > 0 or k.fullarts > 0)), '[]'::jsonb),
     'inventory', (select jsonb_build_object('decks', i.decks, 'cosmetics', i.cosmetics) from public.inventory i where i.user_id = v_me),
-    'settings', coalesce((select s.data from public.settings s where s.user_id = v_me), '{}'::jsonb),
-    'stats', (select jsonb_build_object('rating', s.rating, 'wins', s.wins, 'losses', s.losses,
-                                         'league', public._league_of(s.rating), 'data', s.data - 'imported_at')
+    'settings', jsonb_build_object('data', coalesce((select s.data from public.settings s where s.user_id = v_me), '{}'::jsonb)),
+    'stats', (select jsonb_build_object('rating', s.rating, 'wins', s.wins, 'losses', s.losses, 'league', public._league_of(s.rating))
                 from public.stats_online s where s.user_id = v_me),
-    'imported', coalesce((select (s.data->>'imported')::boolean from public.stats_online s where s.user_id = v_me), false),
+    'imported', p.imported_at is not null,
     'daily', public._offline_today(v_me),
     'server_time', now())
     into v_out
@@ -206,89 +207,91 @@ begin
     'gold', (select w.gold from public.wallets w where w.user_id = v_me), 'daily', public._offline_today(v_me));
 end $$;
 
--- import_local_profile(data) [extra del contrato, sección 7]: la primera vez que inicias sesión con un perfil local,
--- el servidor toma lo local con topes, UNA sola vez por cuenta (devuelve already_imported después).
---   data = {gold, collection: {id: n}, foils: {id: n}, fullarts: {id: n}, decks: {id: true}, pokerDecks: {id: true},
---           mazo: [ids], options: {...}}   (el formato del perfil local del juego)
+-- import_local_profile(collection, gold, decks) [sección 7 del contrato]: la primera vez que inicias sesión con un perfil
+-- local, el servidor toma lo local con topes, UNA sola vez por cuenta (profiles.imported_at; después: already_imported).
+--   collection: {card_id: copias} (perfil local) o [{card_id, count, foils, fullarts}] (como get_my_state)
+--   gold: entero · decks: {decks: {id: true}, pokerDecks: {id: true}, mazo: [card_id...]}
 --   Topes (server_config.import_caps): 5000 de oro, 3 copias por carta, 1 foil y 1 full art por carta, 80 cartas
 --   distintas (máx. 20 de rareza >= 3). Solo cuentan cartas del catálogo y barajas que existen en la tienda.
 --   Nunca se quita nada de la cuenta: se queda con el máximo entre lo del servidor y lo local recortado.
-create or replace function public.import_local_profile(data jsonb) returns jsonb
+create or replace function public.import_local_profile(collection jsonb default '{}'::jsonb, gold integer default 0, decks jsonb default '{}'::jsonb)
+returns jsonb
 language plpgsql volatile security definer set search_path = public, extensions as $$
 declare
   v_me    uuid := public._uid();
-  v_in    jsonb := import_local_profile.data;
+  v_col   jsonb := import_local_profile.collection;
+  v_dk    jsonb := coalesce(import_local_profile.decks, '{}'::jsonb);
   v_caps  jsonb := public._cfg('import_caps');
-  v_stat  public.stats_online%rowtype;
+  v_prof  public.profiles%rowtype;
   v_gold  bigint;
   v_cur   bigint;
+  v_arr   jsonb := '[]'::jsonb;
   v_row   record;
   v_n     integer := 0;
   v_high  integer := 0;
-  v_cards integer := 0;
   v_decks integer := 0;
   v_inv   public.inventory%rowtype;
-  v_mazo  jsonb;
   v_okmazo jsonb;
 begin
-  if v_in is null or jsonb_typeof(v_in) <> 'object' then raise exception 'invalid_data'; end if;
-  if octet_length(v_in::text) > 262144 then raise exception 'data_too_large'; end if;
-  select * into v_stat from public.stats_online s where s.user_id = v_me for update;
+  if octet_length(coalesce(v_col::text, '')) + octet_length(v_dk::text) > 262144 then raise exception 'data_too_large'; end if;
+  if jsonb_typeof(v_dk) <> 'object' then raise exception 'invalid_data'; end if;
+  select * into v_prof from public.profiles p where p.id = v_me for update;
   if not found then raise exception 'not_found'; end if;
-  if coalesce((v_stat.data->>'imported')::boolean, false) then raise exception 'already_imported'; end if;
+  if v_prof.imported_at is not null then raise exception 'already_imported'; end if;
 
   -- oro
-  v_gold := case when jsonb_typeof(v_in->'gold') = 'number' then least(greatest(floor((v_in->>'gold')::numeric), 0), (v_caps->>'gold')::numeric)::bigint else 0 end;
+  v_gold := least(greatest(coalesce(import_local_profile.gold, 0), 0), (v_caps->>'gold')::bigint);
   select w.gold into v_cur from public.wallets w where w.user_id = v_me for update;
   if v_gold > v_cur then perform public._gold_add(v_me, v_gold - v_cur, 'import', null); end if;
 
-  -- colección
-  if jsonb_typeof(v_in->'collection') = 'object' then
-    for v_row in
-      select c.id, c.rarity,
-             least(greatest(e.value::int, 0), (v_caps->>'count_per_card')::int) as n,
-             case when jsonb_typeof(v_in->'foils') = 'object' and (v_in->'foils'->>c.id) ~ '^[0-9]+$' and c.is_foil
-                  then least((v_in->'foils'->>c.id)::int, (v_caps->>'foils_per_card')::int) else 0 end as f,
-             case when jsonb_typeof(v_in->'fullarts') = 'object' and (v_in->'fullarts'->>c.id) ~ '^[0-9]+$' and c.is_full
-                  then least((v_in->'fullarts'->>c.id)::int, (v_caps->>'foils_per_card')::int) else 0 end as fa
-        from public.card_catalog c
-        join jsonb_each_text(v_in->'collection') e on e.key = c.id
-       where c.collectible and e.value ~ '^[0-9]{1,6}$' and e.value::int > 0
-       order by c.rarity, c.id
-    loop
-      exit when v_n >= (v_caps->>'distinct_cards')::int;
-      if v_row.rarity >= 3 and v_high >= (v_caps->>'high_rarity_cards')::int then continue; end if;
-      insert into public.collections as k (user_id, card_id, count, foils, fullarts)
-        values (v_me, v_row.id, v_row.n, v_row.f, v_row.fa)
-        on conflict (user_id, card_id) do update
-          set count = greatest(k.count, excluded.count), foils = greatest(k.foils, excluded.foils),
-              fullarts = greatest(k.fullarts, excluded.fullarts);
-      v_n := v_n + 1;
-      if v_row.rarity >= 3 then v_high := v_high + 1; end if;
-    end loop;
+  -- colección: se normaliza a [{card_id, count, foils, fullarts}]
+  if jsonb_typeof(v_col) = 'object' then
+    select coalesce(jsonb_agg(jsonb_build_object('card_id', e.key, 'count', e.value)), '[]'::jsonb) into v_arr
+      from jsonb_each_text(v_col) e where e.value ~ '^[0-9]{1,6}$';
+  elsif jsonb_typeof(v_col) = 'array' then
+    v_arr := v_col;
   end if;
-  v_cards := v_n;
+  for v_row in
+    select c.id, c.rarity,
+           least((e->>'count')::int, (v_caps->>'count_per_card')::int) as n,
+           case when c.is_foil and (e->>'foils') ~ '^[0-9]{1,6}$' then least((e->>'foils')::int, (v_caps->>'foils_per_card')::int) else 0 end as f,
+           case when c.is_full and (e->>'fullarts') ~ '^[0-9]{1,6}$' then least((e->>'fullarts')::int, (v_caps->>'foils_per_card')::int) else 0 end as fa
+      from jsonb_array_elements(v_arr) e
+      join public.card_catalog c on jsonb_typeof(e) = 'object' and c.id = e->>'card_id'
+     where c.collectible and (e->>'count') ~ '^[0-9]{1,6}$' and (e->>'count')::int > 0
+     order by c.rarity, c.id
+  loop
+    exit when v_n >= (v_caps->>'distinct_cards')::int;
+    if v_row.rarity >= 3 and v_high >= (v_caps->>'high_rarity_cards')::int then continue; end if;
+    insert into public.collections as k (user_id, card_id, count, foils, fullarts)
+      values (v_me, v_row.id, v_row.n, v_row.f, v_row.fa)
+      on conflict (user_id, card_id) do update
+        set count = greatest(k.count, excluded.count), foils = greatest(k.foils, excluded.foils),
+            fullarts = greatest(k.fullarts, excluded.fullarts);
+    v_n := v_n + 1;
+    if v_row.rarity >= 3 then v_high := v_high + 1; end if;
+  end loop;
 
   -- barajas (las gratuitas ya las tienes; solo se aceptan ids que existen en la tienda)
   select * into v_inv from public.inventory i where i.user_id = v_me for update;
-  if jsonb_typeof(v_in->'decks') = 'object' then
+  if jsonb_typeof(v_dk->'decks') = 'object' then
     for v_row in select s.id from public.shop_items s
-                  where s.kind = 'deck' and coalesce((v_in->'decks'->>split_part(s.id, ':', 2))::boolean, false) loop
+                  where s.kind = 'deck' and coalesce((v_dk->'decks'->>split_part(s.id, ':', 2)) = 'true', false) loop
       v_inv.decks := jsonb_set(v_inv.decks, '{decks}', coalesce(v_inv.decks->'decks', '{}'::jsonb) || jsonb_build_object(split_part(v_row.id, ':', 2), true), true);
       v_decks := v_decks + 1;
     end loop;
   end if;
-  if jsonb_typeof(v_in->'pokerDecks') = 'object' then
+  if jsonb_typeof(v_dk->'pokerDecks') = 'object' then
     for v_row in select s.id from public.shop_items s
-                  where s.kind = 'poker_deck' and coalesce((v_in->'pokerDecks'->>split_part(s.id, ':', 2))::boolean, false) loop
+                  where s.kind = 'poker_deck' and coalesce((v_dk->'pokerDecks'->>split_part(s.id, ':', 2)) = 'true', false) loop
       v_inv.decks := jsonb_set(v_inv.decks, '{pokerDecks}', coalesce(v_inv.decks->'pokerDecks', '{}'::jsonb) || jsonb_build_object(split_part(v_row.id, ':', 2), true), true);
       v_decks := v_decks + 1;
     end loop;
   end if;
   -- mazo local: se queda si es válido con la colección ya importada; si no, el que había
-  if jsonb_typeof(v_in->'mazo') = 'array' then
+  if jsonb_typeof(v_dk->'mazo') = 'array' then
     begin
-      v_okmazo := public._validate_mazo(v_me, v_in->'mazo');
+      v_okmazo := public._validate_mazo(v_me, v_dk->'mazo');
       if jsonb_array_length(v_okmazo) >= 10 then v_inv.decks := jsonb_set(v_inv.decks, '{mazo}', v_okmazo, true); end if;
     exception when others then
       null;   -- mazo local no válido: se conserva el de la cuenta
@@ -296,15 +299,9 @@ begin
   end if;
   update public.inventory i set decks = v_inv.decks where i.user_id = v_me;
 
-  -- ajustes: solo si la cuenta aún no tiene
-  if jsonb_typeof(v_in->'options') = 'object' and octet_length((v_in->'options')::text) <= 16384 then
-    update public.settings s set data = v_in->'options' where s.user_id = v_me and s.data = '{}'::jsonb;
-  end if;
-
-  update public.stats_online s
-     set data = s.data || jsonb_build_object('imported', true, 'imported_at', now()) where s.user_id = v_me;
+  update public.profiles p set imported_at = now() where p.id = v_me;
   return jsonb_build_object('imported', true, 'gold', (select w.gold from public.wallets w where w.user_id = v_me),
-                            'cards', v_cards, 'decks', v_decks);
+                            'cards', v_n, 'decks', v_decks);
 end $$;
 
 -- equip_cosmetic(kind, item_id) [extra]: equipa un cosmético que posees (item_id null = quitarlo).
@@ -336,8 +333,8 @@ begin
 end $$;
 
 revoke all on function public.get_my_state(), public.save_settings(jsonb), public.save_inventory(jsonb),
-  public.submit_offline_run(text, jsonb), public.import_local_profile(jsonb), public.equip_cosmetic(text, text)
+  public.submit_offline_run(text, jsonb), public.import_local_profile(jsonb, integer, jsonb), public.equip_cosmetic(text, text)
   from public, anon, authenticated;
 grant execute on function public.get_my_state(), public.save_settings(jsonb), public.save_inventory(jsonb),
-  public.submit_offline_run(text, jsonb), public.import_local_profile(jsonb), public.equip_cosmetic(text, text)
+  public.submit_offline_run(text, jsonb), public.import_local_profile(jsonb, integer, jsonb), public.equip_cosmetic(text, text)
   to authenticated;
