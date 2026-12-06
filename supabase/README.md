@@ -67,8 +67,11 @@ Al registrarse, un trigger crea perfil (nombre provisional `u_xxxxxxxx`, o el de
 | `save_inventory(decks)` | Guarda `mazo` (máx. 17, ≤3 copias y nunca más de las que tienes), `deck` y `poker` (deben ser tuyos). Ignora cambios de barajas compradas. |
 | `buy_pack(pack_id)` | Cobra y tira el sobre en el servidor con `rollPack` del juego (ver abajo). |
 | `buy_item(item_id)` | Baraja, baraja de póker o cosmético; descuenta ofertas del día; `already_owned` si ya lo tienes. |
-| `get_shop()` *(extra)* | Objetos con precio de hoy, si ya los tienes, y rotación del día. |
-| `equip_cosmetic(kind, item_id)` *(extra)* | Equipa `frame`/`title` (en `profiles`) o `card_back`/`emblem` (en `inventory.cosmetics.equipped`). |
+| `get_shop()` *(extra)* | Catálogo con precio de hoy, ofertas del día y de la semana, lotes, carteles, si ya los tienes y cuándo cambian (ONLINE.md §8). |
+| `buy_offer(offer_id, expected_price)` *(0015)* | Compra una oferta activa o un lote. `not_in_offer`, `price_changed`, `already_owned`, `insufficient_gold`. |
+| `open_pack_online(pack_id, expected_price)` *(0015)* | Abre un sobre (envoltorio de `buy_pack`) con guarda de precio. |
+| `get_cosmetics(user_ids)` *(0015)* | Cosméticos equipados de hasta 50 jugadores (perfil público). |
+| `equip_cosmetic(kind, item_id)` *(extra)* | Equipa `frame`, `title`, `card_back`, `emblem` o `background`; se guarda en `profiles` y se refleja en `inventory.cosmetics.equipped`. |
 | `submit_offline_run(run_id, rewards)` | Aplica oro y cartas nuevas de una expedición con topes; un `run_id` repetido se descarta. |
 | `import_local_profile(collection, gold, decks)` *(extra)* | Una vez por cuenta, con topes. |
 | `friend_request` / `friend_respond` / `friend_remove` / `friends_list` | Amistades. Si el otro ya te había pedido, se acepta. Máx. 200 amigos y 50 solicitudes salientes. |
@@ -84,6 +87,15 @@ Al registrarse, un trigger crea perfil (nombre provisional `u_xxxxxxxx`, o el de
 `room_start` (solo anfitrión): todos listos, número de jugadores válido, mazos válidos para las normas, modo activo (`server_config.modes_enabled` = `duel`, `ranked`, `tournament`) y oro suficiente. Descuenta `bet` a cada uno y lo guarda en `escrow`; crea la partida con una instantánea de los mazos. **Reparto** (`match_commit` → `escrow_settle`): el bote entero a partes iguales entre los ganadores (el resto al primero); sin ganador (partida abortada), cada uno recupera lo suyo. El libro `gold_ledger` anota bloqueo, premio y devolución.
 
 `match_commit` (solo servicio) guarda cada paso con control de versión, añade eventos y, al terminar, reparte el escrow, suma victorias/derrotas y, en `ranked`, aplica Elo (K=32, mínimo ±1).
+
+### Tienda 2 (0015)
+
+Catálogo de 43 objetos con `on conflict do nothing`: 8 marcos, 10 títulos, 6 dorsos, 8 emblemas, 6 fondos y 5 lotes. Rotación determinista por fecha UTC
+(`_shop_compute(day)`; la primera de cada día se guarda en `shop_rotation` y se reutiliza; `shop_rotate(day)` es solo de servicio): 3 ofertas del día (un sobre,
+un cosmético y uno cualquiera, 15-35 %) y 3 de la semana (baraja o baraja de póker y dos cosméticos, 30-50 %, a partir del lunes UTC). Los lotes llevan precio propio y
+descuentan lo que el jugador ya tiene. Toda compra pasa por `_buy_core` (bloquea monedero y luego inventario, cobra con `_gold_add` y entrega); el cliente nunca decide el
+precio, solo enseña `expected_price`. `profiles` gana `emblem_item`, `card_back_item` y `background_item` (legibles por todos; solo se escriben por RPC). `get_profile`, `friends_list` y
+`room_state` no se han tocado: `public._cosmetics_json(user_id)` devuelve los cinco equipados para que quien las mantenga los añada.
 
 ### `buy_pack`
 
