@@ -18,8 +18,19 @@ H = require("headless")
 // deno-lint-ignore no-explicit-any
 type LuaEngine = any;
 let enginePromise: Promise<LuaEngine> | null = null;
+let engineCalls = 0;
+// Cada cierto número de llamadas se estrena motor: la memoria de wasm no se devuelve y un motor muy usado acaba en
+// «memory access out of bounds». Tras un error del motor también se tira (queda roto) y la llamada se repite UNA vez
+// con uno nuevo: las llamadas son puras (estado en texto -> estado en texto), repetirlas no cambia nada.
+const ENGINE_MAX_CALLS = 150;
+function dropEngine(): void {
+  enginePromise = null;
+  engineCalls = 0;
+}
 
 function engine(): Promise<LuaEngine> {
+  if (enginePromise && engineCalls >= ENGINE_MAX_CALLS) dropEngine();
+  engineCalls++;
   if (!enginePromise) {
     enginePromise = (async () => {
       const factory = new LuaFactory();
@@ -51,7 +62,16 @@ export function callLua(fn: "new_match" | "act" | "timeout" | "view", ...args: s
     if (typeof out !== "string") throw new Error(`H.${fn} no devolvió texto`);
     return out;
   };
-  const next = chain.then(run, run);
+  const guarded = async (): Promise<string> => {
+    try {
+      return await run();
+    } catch (e) {
+      console.error("motor Lua: se reinicia tras un error", String((e as Error)?.message ?? e).slice(0, 200));
+      dropEngine();
+      return await run();
+    }
+  };
+  const next = chain.then(guarded, guarded);
   chain = next.catch(() => undefined);
   return next;
 }
@@ -80,7 +100,16 @@ export function callLuaIn(mod: string, fn: "new_match" | "act" | "timeout" | "vi
     if (typeof out !== "string") throw new Error(`${mod}.${fn} no devolvió texto`);
     return out;
   };
-  const next = chain.then(run, run);
+  const guarded = async (): Promise<string> => {
+    try {
+      return await run();
+    } catch (e) {
+      console.error("motor Lua: se reinicia tras un error", String((e as Error)?.message ?? e).slice(0, 200));
+      dropEngine();
+      return await run();
+    }
+  };
+  const next = chain.then(guarded, guarded);
   chain = next.catch(() => undefined);
   return next;
 }
