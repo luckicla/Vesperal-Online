@@ -1,0 +1,9 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler", "strict": true, "noEmit": true,
+    "allowImportingTsExtensions": true, "lib": ["ES2022", "DOM"], "types": ["node"], "skipLibCheck": true,
+    "typeRoots": ["/opt/npm-tools/node_modules/@types"]
+  },
+  "files": ["fakes/deno-stubs.d.ts", "bracket.test.ts", "tournament_fn.test.ts", "fakes/fake_supabase.ts",
+            "../functions/_shared/bracket.ts", "../functions/tournament/index.ts"]
+}
