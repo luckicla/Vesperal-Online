@@ -340,6 +340,7 @@ async function relay() {
     if (!moved && !rotated) await sleep(800);
   }
   check(rotated, "la ronda termina y los jugadores rotan", `acciones=${acts}`);
+  for (const u of users) await m.poll(u, -1);     // vistas frescas de los cuatro tras girar
   const v1 = m.view[A.id];
   const seatAfter = Object.fromEntries(users.map((u) => [u.k, m.view[u.id]?.my?.table + ":" + m.view[u.id]?.my?.side]));
   info(`asientos ronda 1 ${JSON.stringify(seatBefore)} -> ronda 2 ${JSON.stringify(seatAfter)}`);
@@ -484,7 +485,7 @@ async function shop() {
 async function tournament() {
   step("Torneo single_elim de 4: inscripción, primera ronda, avance y final");
   let r = await rpc(A, "tournament_create", { rules: { format: "single_elim", seeding: "random", best_of: 1, turn_seconds: 120 }, bet: 0, max_players: 4,
-    config: { title: "Smoke " + tag.slice(0, 4), public: false, show_seconds: 300 } });
+    config: { title: "Smoke " + tag.slice(0, 4), public: true, show_seconds: 300 } });
   const room = r.data?.room;
   if (!check(r.status === 200 && room?.id, "tournament_create", `${r.status} ${errOf(r)}`)) return;
   for (const u of [B, C, D]) {

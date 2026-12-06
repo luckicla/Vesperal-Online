@@ -54,7 +54,8 @@ async function commit(m: MatchRow, step: StepResult, deadline: Date | null): Pro
   });
   if (error) {
     if (error.message.includes("version_mismatch") || error.message.includes("match_finished")) throw new VersionMismatch();
-    throw new Error(error.message);
+    console.error("match_commit fallido", m.mode, error.message);
+    throw new HttpError(500, "commit_failed", { message: String(error.message).slice(0, 300) });
   }
 }
 
