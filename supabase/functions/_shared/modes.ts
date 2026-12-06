@@ -2,6 +2,7 @@
 import { HttpError } from "./cors.ts";
 import { duelHandler } from "./duel.ts";
 import { coopHandler } from "./coop.ts";
+import { relayHandler } from "./relay.ts";
 import type { ModeHandler } from "./types.ts";
 
 // Modos pendientes: la interfaz está lista; falta el motor de cada uno.
@@ -20,8 +21,9 @@ export function handlerFor(mode: string): ModeHandler {
     case "coop":
       return coopHandler;
     // TODO(relay): equipos con una mesa por pareja de rivales; tras cada ronda cada uno gira a la mesa de la derecha.
+      return notImplemented("coop");
     case "relay":
-      return notImplemented("relay");
+      return relayHandler;
     // TODO(ffa): todos contra todos (3-8) con carriles compartidos.
     case "ffa":
       return notImplemented("ffa");

@@ -94,7 +94,7 @@ Comunes a todos los modos: `bet` (0 = sin apuesta; se reparte al ganador o al eq
 - `relay`: equipos (mínimo 4 jugadores, en número par), con tantas mesas como parejas de rivales.
   - Tras cada ronda, todos los de un equipo giran a la mesa de la derecha y siguen la partida que dejó su compañero (su mazo, su vida, su mesa y su póker).
   - Con 4 jugadores el giro es fijo y siempre cambias de rival; con más, es aleatorio.
-  - Normas: `win` (`team_hp`/`rounds`/`last_table`), `rounds`, `team_hp`, `team_names`.
+  - Normas: `win` (`team_hp`/`rounds`/`last_table`), `rounds`, `team_hp`, `team_names`, `round_turns` (turnos por silla y ronda, 1-4, 2 por defecto) y `rotation` (`auto`/`fixed`/`random`). Formatos de la vista y de los eventos: `supabase/README.md`, «Modo `relay`».
 - `ffa`: todos contra todos (3-8 jugadores, carriles compartidos).
 - `tournament`: 4-32 jugadores.
   - `format`: `single_elim`, `double_elim`, `round_robin`, `swiss` o `groups_then_elim`.
