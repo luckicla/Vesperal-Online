@@ -159,7 +159,7 @@ ok "join por id amigo"   "3" "$(as $C "select jsonb_array_length(room_join('$ROO
 ok "no amigo no entra"   "not_invited" "$(as $D "select room_join('$ROOM4');")"
 ok "kick"                "2" "$(as $A "select jsonb_array_length(room_kick('$ROOM4', '$C')->'members');")"
 ok "set_team"            "2" "$(as $B "select (room_set_team('$ROOM4', 2)->'members'->1->>'team');" )"
-ok "start modo off"      "mode_not_available" "$(as $A "select room_start('$ROOM4');")"
+ok "start ffa (activo desde 0013)" "not_enough_players" "$(as $A "select room_start('$ROOM4');")"   # ffa ya está activo (0013): con 2 no empieza
 as $A "select room_leave('$ROOM4');" >/dev/null
 ok "host sale transfiere" "$B" "$(as $B "select room_state('$ROOM4')->'room'->>'host';")"
 

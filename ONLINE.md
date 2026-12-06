@@ -90,7 +90,11 @@ Comunes a todos los modos: `bet` (0 = sin apuesta; se reparte al ganador o al eq
   - Tras cada ronda, todos los de un equipo giran a la mesa de la derecha y siguen la partida que dejó su compañero (su mazo, su vida, su mesa y su póker).
   - Con 4 jugadores el giro es fijo y siempre cambias de rival; con más, es aleatorio.
   - Normas: `win` (`team_hp`/`rounds`/`last_table`), `rounds`, `team_hp`, `team_names`.
-- `ffa`: todos contra todos (3-8 jugadores, carriles compartidos).
+- `ffa`: todos contra todos (3-8 jugadores). Cada uno tiene su propia mesa de 4 carriles y juega por turnos en un orden al azar que no cambia; en su turno elige A QUIÉN apunta (sus hechizos, su baza y el ataque de sus criaturas van contra ese rival; el carril N se enfrenta al carril N del rival). Se elimina a 0 de vida; gana el último en pie.
+  - **Guardia** (contra «todos a por el mismo»): entre dos turnos de un jugador, los rivales no pueden quitarle más de `guard_pct` % de su vida máxima con golpes al héroe (lo que pasa se disipa; las criaturas sí caen sin tope). La ronda 1 es de calentamiento (nadie daña héroes) y con dos jugadores en pie no hay guardia.
+  - **Muerte súbita**: pasada la ronda `sudden_round` (automática: 8 con 3-4 jugadores, 7 con 5-6, 6 con 7-8), al empezar cada ronda todos pierden a la vez 2 x (ronda - `sudden_round`) de vida (sin escudo).
+  - **Bote**: 20 % por bajas y 80 % por puesto (tabla por número de jugadores en `ffa.lua`, `M.LADDER`); el servidor lo reparte en `escrow_settle` (el resto, al primero). **Desconexión**: cada plazo de turno vencido pasa el turno; tres seguidos eliminan. Rendirse elimina al instante y vale fuera de turno.
+  - Normas: `guard_pct` (20-100, 40), `bounty` (bool, true: quien elimina se cura 20 % y roba 2), `target` (`free` | `ring`: siempre el siguiente jugador en pie), `sudden_round` (4-30, opcional).
 - `tournament`: 4-32 jugadores.
   - `format`: `single_elim`, `double_elim`, `round_robin`, `swiss` o `groups_then_elim`.
   - `seeding`: `random` o `rating`.
