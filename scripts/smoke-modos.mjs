@@ -523,8 +523,9 @@ async function avatar() {
   check(p.status >= 200 && p.status < 300, "A quita avatar_path", p.status);
   r = await storage("DELETE", A, `${A.id}.png`);
   check(r.status === 200, "A borra su foto", r.status);
-  r = await storage("GET", B, `${A.id}.png`);
-  check(r.status >= 400, "la foto borrada ya no se descarga", r.status);
+  // (la descarga puede servirse de caché un rato: se mira la lista del bucket)
+  const ls = await http("POST", "/storage/v1/object/list/avatars", { key: PUB, token: B.token, body: { prefix: "", search: A.id, limit: 10 } });
+  check(ls.status === 200 && Array.isArray(ls.data) && !ls.data.some((o) => o.name === `${A.id}.png`), "la foto borrada ya no está en el bucket", `${ls.status} ${JSON.stringify(ls.data).slice(0, 120)}`);
 }
 
 async function tournament() {
