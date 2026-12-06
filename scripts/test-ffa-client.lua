@@ -166,13 +166,16 @@ local rev = c.rev
 gotOk, gotCode = nil, nil
 c:send({type = "end_turn", foe = 2}, function(ok, code) gotOk, gotCode = ok, code end)
 pump(5)
-check(gotOk == false and gotCode == "version_mismatch", "versión vieja: version_mismatch")
-check(c.rev > rev and c.version == version and c.view.active == 1, "tras el 409 se aplica la vista nueva")
+-- el cliente reintenta solo tras version_mismatch (como relevos, cooperativo y el cliente común): la acción entra
+check(gotOk == true, "versión vieja: se resincroniza y la acción se reintenta sola (" .. tostring(gotCode) .. ")")
+check(c.rev > rev and c.version == version and c.view.active ~= 1, "tras el 409 se aplica la vista nueva y el turno pasa")
 local seen = {}
 local again = c:takeEvents()
 local dups = 0
 for _, e in ipairs(again) do if seen[e.seq] then dups = dups + 1 end; seen[e.seq] = true end
 check(dups == 0, "el 409 no duplica eventos (resincroniza desde 0 y se filtra por seq)")
+toMyTurn()
+c.timer = 5; c:update(.01); pump(5)
 c:send({type = "end_turn", foe = c.view.options.focus}, function(ok, code) gotOk, gotCode = ok, code end)
 pump(5)
 check(gotOk == true, "tras resincronizar, la acción se acepta")

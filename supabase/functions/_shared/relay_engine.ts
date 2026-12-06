@@ -169,7 +169,9 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
     const rows: StepEvent[] = [];
     for (const ev of evs) {
       const data = { ...(ev.data && typeof ev.data === "object" && !Array.isArray(ev.data) ? ev.data : {}), table: t.idx };
-      const payload = { kind: String(ev.kind), data };
+      // `s` = cambios del tablero en ese evento (headless.lua): el cliente anima la mesa con el combate del juego
+      const payload: { kind: string; data: unknown; s?: unknown } = { kind: String(ev.kind), data };
+      if (ev.s && typeof ev.s === "object") payload.s = ev.s;
       if (ev.for_side === "p" || ev.for_side === "e") {
         rows.push({ for_user: userOf(t, ev.for_side as Side), data: payload });
       } else {
