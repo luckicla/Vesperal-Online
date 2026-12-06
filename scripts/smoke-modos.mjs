@@ -482,6 +482,51 @@ async function shop() {
   check(r.status === 200 && r.data?.[A.id], "get_cosmetics de dos jugadores", errOf(r));
 }
 
+// Foto de perfil (bucket avatars): cada uno escribe solo su <uid>.png (PNG, 512 KB como mucho); los demás la leen.
+function tinyPng() {
+  // PNG válido de 1x1 (el contenido da igual: el bucket solo mira tipo y tamaño)
+  return Buffer.from("89504e470d0a1a0a0000000d4948445200000001000000010806000000" +
+    "1f15c4890000000d49444154789c6360f80f0000010100005c2a2e5c0000000049454e44ae426082", "hex");
+}
+async function storage(method, u, name, body, type = "image/png") {
+  const headers = { "User-Agent": UA, apikey: PUB, Authorization: `Bearer ${u.token}` };
+  if (body) { headers["Content-Type"] = type; headers["x-upsert"] = "true"; }
+  const res = await fetch(`${URL_}/storage/v1/object${method === "GET" ? "/authenticated" : ""}/avatars/${name}`, { method, headers, body });
+  const buf = Buffer.from(await res.arrayBuffer());
+  return { status: res.status, buf };
+}
+async function avatar() {
+  step("Foto de perfil: subir, leer desde otro usuario, permisos y borrar");
+  const png = tinyPng();
+  let r = await storage("POST", A, `${A.id}.png`, png);
+  check(r.status === 200, "A sube su foto (<uid>.png)", `${r.status} ${r.buf.toString().slice(0, 120)}`);
+  let p = await http("PATCH", `/rest/v1/profiles?id=eq.${A.id}`, { key: PUB, token: A.token, body: { avatar_path: `avatars/${A.id}.png` } });
+  check(p.status >= 200 && p.status < 300, "A guarda avatar_path en su perfil", `${p.status} ${errOf(p)}`);
+  p = await http("PATCH", `/rest/v1/profiles?id=eq.${A.id}`, { key: PUB, token: A.token, body: { avatar_path: `avatars/${B.id}.png` } });
+  check(p.status >= 400, "avatar_path con la foto de otro se rechaza", p.status);
+  r = await rpc(B, "get_profile", { user_id: A.id });
+  check(r.data?.avatar_path === `avatars/${A.id}.png`, "B ve el avatar_path de A en su perfil", r.data?.avatar_path);
+  r = await storage("GET", B, `${A.id}.png`);
+  check(r.status === 200 && r.buf.subarray(1, 4).toString() === "PNG", "B descarga la foto de A", r.status);
+  r = await storage("POST", B, `${A.id}.png`, png);
+  check(r.status >= 400, "B no puede escribir la foto de A", r.status);
+  r = await storage("POST", B, `otro-${B.id}.png`, png);
+  check(r.status >= 400, "nadie escribe fuera de su <uid>.png", r.status);
+  r = await storage("POST", B, `${B.id}.png`, Buffer.from("hola"), "text/plain");
+  check(r.status >= 400, "solo imágenes PNG", r.status);
+  r = await storage("POST", B, `${B.id}.png`, Buffer.concat([png, Buffer.alloc(600 * 1024)]));
+  check(r.status >= 400, "más de 512 KB se rechaza", r.status);
+  r = await storage("DELETE", B, `${A.id}.png`);
+  const still = await storage("GET", A, `${A.id}.png`);
+  check(still.status === 200, "B no puede borrar la foto de A", `${r.status} -> ${still.status}`);
+  p = await http("PATCH", `/rest/v1/profiles?id=eq.${A.id}`, { key: PUB, token: A.token, body: { avatar_path: null } });
+  check(p.status >= 200 && p.status < 300, "A quita avatar_path", p.status);
+  r = await storage("DELETE", A, `${A.id}.png`);
+  check(r.status === 200, "A borra su foto", r.status);
+  r = await storage("GET", B, `${A.id}.png`);
+  check(r.status >= 400, "la foto borrada ya no se descarga", r.status);
+}
+
 async function tournament() {
   step("Torneo single_elim de 4: inscripción, primera ronda, avance y final");
   let r = await rpc(A, "tournament_create", { rules: { format: "single_elim", seeding: "random", best_of: 1, turn_seconds: 120 }, bet: 0, max_players: 4,
@@ -547,6 +592,7 @@ async function main() {
   await run("coop", coop);
   await run("ffa", ffa);
   await run("shop", shop);
+  await run("avatar", avatar);
   await run("relay", async () => { const m = await relay(); if (m) await finishRelay(m); });
   await run("tournament", tournament);
 }

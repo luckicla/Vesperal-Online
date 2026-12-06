@@ -44,7 +44,9 @@ export function serveJson(handler: (req: Request, body: Record<string, unknown>)
     } catch (e) {
       if (e instanceof HttpError) return json({ ok: false, error: e.code, ...e.extra }, e.status);
       console.error("error interno", e);
-      return json({ ok: false, error: "internal" }, 500);
+      // mensaje corto para diagnosticar desde el cliente o el smoke (nunca lleva claves: son errores del motor o de la base)
+      const msg = String((e as Error)?.message ?? e).replace(/sb_(secret|publishable)_[A-Za-z0-9_-]+/g, "<clave>").slice(0, 200);
+      return json({ ok: false, error: "internal", message: msg }, 500);
     }
   };
 }

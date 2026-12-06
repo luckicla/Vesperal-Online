@@ -6,6 +6,10 @@
 //   * el bote se reparte por puesto (80 %) y por bajas (20 %): `state.payout_user` lo lee escrow_settle (migración 0021).
 // deno-lint-ignore-file no-explicit-any
 import { callFfa } from "./ffa_lua.ts";
+
+// Lista de user_id del motor Lua. Una tabla vacía de Lua llega como {} (objeto), no como []: se normaliza aquí
+// (match_commit hace jsonb_array_elements_text sobre winners/losers y un objeto lo rompe).
+const ids = (x: unknown): string[] => (Array.isArray(x) ? x.filter((u) => typeof u === "string") : []);
 import type { ModeHandler, Obj, StepEvent, StepResult } from "./types.ts";
 
 function toStep(raw: Obj, state: Obj | undefined): StepResult {
@@ -26,8 +30,8 @@ function toStep(raw: Obj, state: Obj | undefined): StepResult {
   };
   if (finished) {
     step.result = {
-      winners: (raw.winners ?? []) as string[],
-      losers: (raw.losers ?? []) as string[],
+      winners: ids(raw.winners),
+      losers: ids(raw.losers),
       reason: String(raw.reason ?? "normal"),
       detail: raw.result,
     };

@@ -8,7 +8,7 @@ on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Modos a probar separados por comas (duel,ranked,coop,ffa,shop,relay,tournament); vacío = todos"
+        description: "Modos a probar separados por comas (duel,ranked,coop,ffa,shop,avatar,relay,tournament); vacío = todos"
         required: false
         default: ""
 

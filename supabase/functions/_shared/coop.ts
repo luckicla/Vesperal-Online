@@ -12,6 +12,10 @@
 //   siempre:  resume (volver tras una ausencia) · abandon
 // deno-lint-ignore-file no-explicit-any
 import { callLuaIn } from "./lua.ts";
+
+// Lista de user_id del motor Lua. Una tabla vacía de Lua llega como {} (objeto), no como []: se normaliza aquí
+// (match_commit hace jsonb_array_elements_text sobre winners/losers y un objeto lo rompe).
+const ids = (x: unknown): string[] => (Array.isArray(x) ? x.filter((u) => typeof u === "string") : []);
 import type { ModeHandler, Obj, StepEvent, StepResult } from "./types.ts";
 
 const MOD = "coop_headless";
@@ -41,8 +45,8 @@ function toStep(raw: Obj): StepResult {
   if (finished) {
     const r = (raw.result ?? {}) as Obj;
     step.result = {
-      winners: (r.winners ?? []) as string[],
-      losers: (r.losers ?? []) as string[],
+      winners: ids(r.winners),
+      losers: ids(r.losers),
       reason: String(r.reason ?? "normal"),
       detail: r,
     };
