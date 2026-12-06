@@ -40,6 +40,12 @@ mods = {
     "data.poker": "game/data/poker.lua",
     "data.content": "game/data/content.lua",
     "data.sucesos": "game/data/sucesos.lua",
+    # cooperativo: lógica del juego (logic/coop.lua usa run.lua y seed.lua) y su adaptador
+    "logic.coop": "game/logic/coop.lua",
+    "logic.run": "game/logic/run.lua",
+    "logic.seed": "game/logic/seed.lua",
+    "data.coop": "game/data/coop.lua",
+    "coop_headless": "coop_headless.lua",
 }
 out = ["// GENERADO por scripts/sync-lua.sh. No editar ni subir al repositorio.",
        "export const LUA_SOURCE_COMMIT = %s;" % json.dumps(commit),

@@ -66,3 +66,21 @@ export function randomSeed(): number {
   crypto.getRandomValues(a);
   return a[0];
 }
+
+// Igual que callLua, pero con otro módulo de modo (p. ej. "coop_headless"): llama a M.<fn>(...args) con M = require(mod).
+// Comparte la cola de ejecución: el motor solo hace una cosa a la vez.
+export function callLuaIn(mod: string, fn: "new_match" | "act" | "timeout" | "view", ...args: string[]): Promise<string> {
+  const run = async (): Promise<string> => {
+    const lua = await engine();
+    args.forEach((a, i) => lua.global.set(`__a${i}`, a));
+    lua.global.set("__seed", randomSeed());
+    lua.global.set("__mod", mod);
+    const names = args.map((_, i) => `__a${i}`).join(", ");
+    const out = await lua.doString(`local M = require(__mod) M.seed(__seed) return M.${fn}(${names})`);
+    if (typeof out !== "string") throw new Error(`${mod}.${fn} no devolvió texto`);
+    return out;
+  };
+  const next = chain.then(run, run);
+  chain = next.catch(() => undefined);
+  return next;
+}
