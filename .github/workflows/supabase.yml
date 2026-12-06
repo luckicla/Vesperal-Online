@@ -74,7 +74,7 @@ jobs:
 
       # Las claves nuevas (sb_...) no son JWT: las funciones se despliegan sin verify_jwt y validan al usuario ellas mismas.
       - name: Desplegar Edge Functions
-        run: supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt
+        run: supabase functions deploy --remote="$SUPABASE_PROJECT_REF" --no-verify-jwt --yes
 
       # Los secretos propios no pueden llamarse SUPABASE_*: la clave secreta se guarda como SB_SECRET_KEY.
       - name: Secretos de las funciones
@@ -84,7 +84,7 @@ jobs:
           envfile="$RUNNER_TEMP/functions.env"
           umask 077
           printf 'SB_SECRET_KEY=%s\n' "$SUPABASE_SERVICE_ROLE_KEY" > "$envfile"
-          supabase secrets set --env-file "$envfile" --project-ref "$SUPABASE_PROJECT_REF"
+          supabase secrets set --env-file "$envfile" --remote="$SUPABASE_PROJECT_REF" --yes
           rm -f "$envfile"
 
       - name: Autenticación solo con correo (sin GitHub; redirección del launcher)

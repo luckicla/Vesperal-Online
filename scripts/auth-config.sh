@@ -23,6 +23,6 @@ echo "uri_allow_list:     $(jq -r '.uri_allow_list' <<<"$new")"
 echo "email habilitado:   $(jq -r '.external_email_enabled' <<<"$new")"
 echo "registro cerrado:   $(jq -r '.disable_signup' <<<"$new")"
 echo "confirmar correo:   $(jq -r '.mailer_autoconfirm | not' <<<"$new")"
-echo "otros proveedores activos: $(jq -r '[to_entries[] | select(.key|test("^external_.*_enabled$")) | select(.value==true) | .key | sub("^external_";"") | sub("_enabled$","")] | map(select(. != "email" and . != "phone" and . != "anonymous_users")) | if length==0 then "ninguno" else join(", ") end' <<<"$new")"
+echo "otros proveedores activos: $(jq -r '[to_entries[] | select(.key|test("^external_.*_enabled$")) | select(.value==true) | .key | ltrimstr("external_") | rtrimstr("_enabled")] | map(select(. != "email" and . != "phone" and . != "anonymous_users")) | if length==0 then "ninguno" else join(", ") end' <<<"$new")"
 jq -e --arg r "$REDIRECT" '((.uri_allow_list // "") | split(",") | index($r)) != null and .external_github_enabled == false and .external_email_enabled == true' <<<"$new" >/dev/null \
   || { echo "::error::La configuracion de Auth no quedo como se esperaba"; exit 1; }
