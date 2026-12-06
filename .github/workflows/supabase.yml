@@ -70,7 +70,7 @@ jobs:
           supabase link --project-ref "$SUPABASE_PROJECT_REF"
 
       - name: Aplicar migraciones (y seed de la tienda, que no pisa lo ya editado)
-        run: supabase db push --remote --include-seed
+        run: supabase db push --remote --include-seed --yes
 
       # Las claves nuevas (sb_...) no son JWT: las funciones se despliegan sin verify_jwt y validan al usuario ellas mismas.
       - name: Desplegar Edge Functions
