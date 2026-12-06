@@ -1,0 +1,43 @@
+name: Smoke modos
+
+# Prueba de punta a punta de los modos contra el proyecto real (scripts/smoke-modos.mjs): cuatro usuarios de prueba creados
+# con la API admin (se borran al final) juegan duelo con apuesta, ranked con Elo, cooperativo, relevos con rotación, FFA,
+# torneo single_elim y la tienda con cosméticos. Solo se lanza a mano; deja al menos 5 minutos entre ejecuciones.
+# Secretos: SUPABASE_URL, SUPABASE_ANON_KEY (publishable) y SUPABASE_SERVICE_ROLE_KEY (secret, solo alta/baja y oro de prueba).
+on:
+  workflow_dispatch:
+    inputs:
+      only:
+        description: "Modos a probar separados por comas (duel,ranked,coop,ffa,shop,relay,tournament); vacío = todos"
+        required: false
+        default: ""
+
+concurrency:
+  group: supabase-smoke
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prueba real de los modos
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+          SMOKE_ONLY: ${{ inputs.only }}
+        run: node scripts/smoke-modos.mjs
+      - name: Registros de las funciones (solo si falla)
+        if: failure()
+        env:
+          SUPABASE_ACCESS_TOKEN: ${{ secrets.SUPABASE_ACCESS_TOKEN }}
+          SUPABASE_PROJECT_REF: ${{ secrets.SUPABASE_PROJECT_REF }}
+        run: scripts/function-logs.sh

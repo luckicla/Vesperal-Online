@@ -65,7 +65,7 @@ Todas con RLS. "Lectura propia" significa `auth.uid() = user_id`.
 - **Amigos:** `friend_request(user_id)`, `friend_respond(user_id, accept)`, `friend_remove(user_id)`, `friends_list()` (con presencia y foto).
 - **Presencia:** `heartbeat(where, detail, room_id)` (caduca a los 45 s).
 - **Salas:** `room_create(mode, rules, bet, max_players)`, `room_join(code_or_id)`, `room_leave(room_id)`, `room_set_ready(room_id, ready)`, `room_set_team(room_id, team)`, `room_update_rules(room_id, rules, bet)` (solo el anfitrión), `room_kick(room_id, user_id)`, `room_start(room_id)` (bloquea las apuestas en `escrow` y crea la partida o el torneo), `room_state(room_id)`, `invite_send(user_id, room_id)`, `invite_respond(invite_id, accept)`, `my_invites()`.
-- **Torneos (migración 0014):** `tournament_create(rules, bet, max_players, config)`, `tournament_set_config(room_id, config)`, `tournament_list_open("limit")`, `tournament_join(room_id)`, `tournament_start(room_id, kick_unready)`, `tournament_checkin(match_id)`, `tournament_get(tournament_id)`, `tournament_mine()`.
+- **Torneos (migración 0022):** `tournament_create(rules, bet, max_players, config)`, `tournament_set_config(room_id, config)`, `tournament_list_open("limit")`, `tournament_join(room_id)`, `tournament_start(room_id, kick_unready)`, `tournament_checkin(match_id)`, `tournament_get(tournament_id)`, `tournament_mine()`.
 - **Emparejamiento:** `queue_join(mode, rating)`, `queue_leave()`, `queue_poll()`.
 
 **Edge Functions** (`POST /functions/v1/<nombre>` con el token del usuario):
