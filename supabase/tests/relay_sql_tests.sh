@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pruebas SQL del modo relevos (0012): normas, límites de jugadores, equipos, apuesta bloqueada y reparto por equipo.
+# Pruebas SQL del modo relevos (0020): normas, límites de jugadores, equipos, apuesta bloqueada y reparto por equipo.
 # Necesita la base `vtest` creada por run_sql_tests.sh (todas las migraciones). Uso: PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/relay_sql_tests.sh
 set -u
 DB=${DB:-vtest}

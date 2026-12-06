@@ -1,5 +1,5 @@
 #!/bin/bash
-# Prueba SQL del modo cooperativo (migración 0011): activación, sala coop 2-4, apuesta, cierre de la partida y pago del
+# Prueba SQL del modo cooperativo (migración 0019): activación, sala coop 2-4, apuesta, cierre de la partida y pago del
 # oro del motor con topes por partida y por día. Usa la base `vtest_coop` (no pisa la de run_sql_tests.sh).
 # Uso: PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/coop_sql.sh
 set -u
@@ -37,7 +37,7 @@ ok() { if [ "$2" == "$3" ] || [[ "$3" == *"$2"* ]]; then PASS=$((PASS+1)); else 
 
 ok "coop activado"       "t" "$(srv "select (value ? 'coop') from server_config where key = 'modes_enabled'")"
 ok "otros modos siguen"  "t" "$(srv "select (value ? 'duel') and (value ? 'tournament') from server_config where key = 'modes_enabled'")"
-ok "migración idempot."  "t" "$(q -f supabase/migrations/0011_coop.sql >/dev/null && srv "select jsonb_array_length(value) = (select count(distinct x) from server_config s, jsonb_array_elements_text(s.value) x where s.key = 'modes_enabled') from server_config where key = 'modes_enabled'")"
+ok "migración idempot."  "t" "$(q -f supabase/migrations/0019_coop.sql >/dev/null && srv "select jsonb_array_length(value) = (select count(distinct x) from server_config s, jsonb_array_elements_text(s.value) x where s.key = 'modes_enabled') from server_config where key = 'modes_enabled'")"
 ok "topes coop"          "1200" "$(srv "select value->>'gold_per_match' from server_config where key = 'coop_caps'")"
 
 q -c "update wallets set gold = 1000" >/dev/null

@@ -1,6 +1,6 @@
--- Vesperal Online · 0013 · Modo «todos contra todos» (FFA, 3-8 jugadores)
+-- Vesperal Online · 0021 · Modo «todos contra todos» (FFA, 3-8 jugadores)
 --  * activa `ffa` en server_config.modes_enabled (room_start y queue lo dejan empezar);
---  * normas propias del modo en _rules_clean: guard_pct, bounty, target y sudden_round (envuelve la función anterior);
+--  * normas propias del modo en _rules_clean: guard_pct, bounty, target y sudden_round (la versión final reúne relevos y FFA);
 --  * reparto del bote por puesto y por bajas (escrow_settle): el motor guarda en matches.state.payout_user los puntos
 --    básicos (sobre 10000) de cada jugador; el resto del redondeo va al primero. Las partidas abandonadas siguen
 --    devolviendo las apuestas (sin ganadores, como antes);
@@ -12,22 +12,20 @@ update public.server_config
    set value = value || '"ffa"'::jsonb
  where key = 'modes_enabled' and jsonb_typeof(value) = 'array' and not (value ? 'ffa');
 
--- 2) normas del modo (se conserva la función anterior con otro nombre y se le añaden las claves de ffa)
-do $$
-begin
-  if not exists (select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-                  where n.nspname = 'public' and p.proname = '_rules_clean_pre_ffa') then
-    alter function public._rules_clean(text, jsonb, integer) rename to _rules_clean_pre_ffa;
-  end if;
-end $$;
-
+-- 2) normas del modo. `_rules_clean` queda con TODAS las normas propias de los modos (relevos de 0020 y FFA):
+--    envuelve la original de 0004, que 0020 conservó como `_rules_clean_prerelay`, sin volver a renombrar.
 create or replace function public._rules_clean(p_mode text, p_rules jsonb, p_bet integer) returns jsonb
 language plpgsql stable security definer set search_path = public, extensions as $$
 declare
-  o jsonb := public._rules_clean_pre_ffa(p_mode, p_rules, p_bet);
+  o jsonb := public._rules_clean_prerelay(p_mode, p_rules, p_bet);
   r jsonb := case when jsonb_typeof(p_rules) = 'object' then p_rules else '{}'::jsonb end;
 begin
-  if p_mode = 'ffa' then
+  if p_mode = 'relay' then
+    -- relevos (0020): turnos por silla y ronda (1-4) y tipo de rotación
+    o := o || jsonb_build_object(
+      'round_turns', public._clamp_int(r, 'round_turns', 2, 1, 4),
+      'rotation', public._pick_text(r, 'rotation', array['auto', 'fixed', 'random'], 'auto'));
+  elsif p_mode = 'ffa' then
     -- guard_pct: % de la vida máxima que te pueden quitar entre dos turnos tuyos (20-100; 100 = sin protección)
     -- bounty: el que elimina cura y roba cartas; target: `free` (eliges rival cada vez) o `ring` (siempre el siguiente)
     -- sudden_round: ronda desde la que baja la vida de todos (4-30); sin valor, el motor la elige según jugadores
@@ -42,6 +40,7 @@ begin
   return o;
 end $$;
 revoke all on function public._rules_clean(text, jsonb, integer) from public, anon, authenticated;
+grant execute on function public._rules_clean(text, jsonb, integer) to service_role;
 
 -- 3) reparto del bote (solo servicio, como antes). Sin ganadores = se devuelve lo apostado.
 create or replace function public.escrow_settle(p_room uuid, p_winners uuid[]) returns jsonb

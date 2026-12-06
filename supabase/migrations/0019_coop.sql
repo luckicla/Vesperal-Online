@@ -1,4 +1,4 @@
--- Modo cooperativo (expedición conjunta de 2 a 4 jugadores).
+-- Vesperal Online · 0019 · Modo cooperativo (expedición conjunta de 2 a 4 jugadores).
 -- 1) Activa `coop` en server_config.modes_enabled (añade, no reemplaza: otros modos activan el suyo igual).
 -- 2) Topes del oro de las expediciones cooperativas (server_config.coop_caps).
 -- 3) Al terminar una partida `coop`, el servidor paga a cada jugador el oro calculado por el motor

@@ -58,6 +58,14 @@ function specsFor(nPlayers, win, rules) {
 function choose(view) {
   const o = view.options;
   if (!o) return { type: "end_turn" };
+  if (o.react) {
+    // ventana de instantáneos del turno rival: lanza alguno o deja pasar
+    const inst = o.hand.filter((h) => h.playable);
+    if (!inst.length || rand() < 0.5) return { type: "react_pass" };
+    const h = inst[Math.floor(rand() * inst.length)];
+    const t = h.targets[Math.floor(rand() * h.targets.length)];
+    return { type: "play", index: h.index, uid: h.uid, ...(t.none ? {} : { target: t }) };
+  }
   const acts = [];
   for (const h of o.hand) if (h.playable) {
     const t = h.targets[Math.floor(rand() * h.targets.length)];
@@ -72,6 +80,7 @@ function checkInvariants(h, s, label) {
   const seen = new Set();
   const open = s.tables.filter((t) => t.open);
   for (const t of s.tables) {
+    assert(!(t.open && t.done && t.pub.react), `${label}: mesa ${t.idx} hecha con la ventana de instantáneos abierta`);
     for (const side of ["p", "e"]) {
       const u = t.duel.players[side].user_id;
       if (t.open) { assert(!seen.has(u), `${label}: ${u} sentado dos veces`); seen.add(u); }
@@ -111,7 +120,7 @@ async function playMatch(nPlayers, win, opts = {}) {
     // ¿quién puede actuar? mesas abiertas, no hechas, con el turno de un jugador que no esté inactivo
     const cands = [];
     for (const t of state.tables) if (t.open && !t.done) {
-      const side = t.pub.active; const u = t.duel.players[side].user_id;
+      const side = t.pub.turn ?? t.pub.active; const u = t.duel.players[side].user_id;
       if (!afk.has(u)) cands.push({ t, side, u });
     }
     if (!cands.length || clock > matchDeadline) {
@@ -127,7 +136,7 @@ async function playMatch(nPlayers, win, opts = {}) {
       assert.equal(v.my.can_act, true, `${label}: can_act`);
       const act = choose(v.my.view);
       out = await h.act(state, c.u, act);
-      if (!out.ok) out = await h.act(state, c.u, { type: "end_turn" });
+      if (!out.ok) out = await h.act(state, c.u, { type: v.my.view.react ? "react_pass" : "end_turn" });
       assert(out.ok, `${label}: acción falló ${out.error}`);
       info.actions++;
     }
@@ -202,9 +211,9 @@ async function unitTests() {
   while (!s.over) {
     assert(++guard < 40);
     const t = s.tables.find((x) => x.open && !x.done);
-    const u = t.duel.players[t.pub.active].user_id;
+    const u = t.duel.players[t.pub.turn ?? t.pub.active].user_id;
     const before = s;
-    last = await h.act(s, u, { type: "end_turn" });
+    last = await h.act(s, u, { type: t.pub.react ? "react_pass" : "end_turn" });
     assert(last.ok, last.error);
     assert.equal(JSON.stringify(before.round), JSON.stringify(s.round));       // la acción no muta el estado de entrada
     s = jsonb(last.state);
@@ -217,9 +226,10 @@ async function unitTests() {
   let s2 = jsonb((await h.init({ init: false, rules: rules2, specs })).state);
   const tA = s2.tables[0];
   let r = null;
-  for (let i = 0; i < 2; i++) {            // los dos de la mesa 0 terminan su turno; la mesa 1 aún no
-    const u = tA.duel.players[s2.tables[0].pub.active].user_id;
-    r = await h.act(s2, u, { type: "end_turn" }); assert(r.ok); s2 = jsonb(r.state);
+  for (let i = 0; i < 6 && !s2.tables[0].done; i++) {   // los dos de la mesa 0 terminan su turno; la mesa 1 aún no
+    const p0 = s2.tables[0].pub;                       // (con ventana de instantáneos, el rival deja pasar)
+    const u = tA.duel.players[p0.turn ?? p0.active].user_id;
+    r = await h.act(s2, u, { type: p0.react ? "react_pass" : "end_turn" }); assert(r.ok); s2 = jsonb(r.state);
   }
   assert.equal(s2.tables[0].done, true);
   assert.equal(s2.round, 1);
@@ -230,13 +240,18 @@ async function unitTests() {
   const to0 = await h.timeout(s2);                  // la silla que jugaba pierde el turno; falta el de la otra silla
   assert(to0.ok); assert.equal(jsonb(to0.state).round, 1);
   assert.equal(h.turnSeconds(jsonb(to0.state)) >= 1, true);
-  clock += 400_000;
-  const to = await h.timeout(jsonb(to0.state));
-  assert(to.ok);
+  // (si se abre una ventana de instantáneos, su plazo también vence: se cierra sin penalización)
+  let to = to0, kindsAll = to0.events.map((e) => e.data.kind);
+  for (let i = 0; i < 4 && jsonb(to.state).round === 1; i++) {
+    clock += 400_000;
+    to = await h.timeout(jsonb(to.state));
+    assert(to.ok);
+    kindsAll = kindsAll.concat(to.events.map((e) => e.data.kind));
+  }
   const s3 = jsonb(to.state);
   assert.equal(s3.round, 2, "la ronda terminó y rotó");
   assert.equal(s3.rotation_log.round, 2);
-  const kinds = to.events.map((e) => e.data.kind);
+  const kinds = kindsAll;
   assert(kinds.includes("rotate") && kinds.includes("round_end") && kinds.includes("round_start") && kinds.includes("timeout"));
   // el heredero ve el aviso de «heredas esta partida»
   const mv = s3.rotation_log.moves.find((m) => m.from_user && m.from_user !== m.user_id);

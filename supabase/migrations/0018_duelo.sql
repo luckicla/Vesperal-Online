@@ -1,4 +1,4 @@
--- Vesperal Online · 0010 · Duelo y clasificatoria: resultado guardado, reconexión y consulta del resultado
+-- Vesperal Online · 0018 · Duelo y clasificatoria: resultado guardado, reconexión y consulta del resultado
 -- * matches.result: quién gana, motivo, Elo con ligas antes y después, premio de la apuesta (lo escribe match_commit).
 --   La Edge Function `match` lo devuelve en match.result; match_result(match_id) lo da también por RPC.
 -- * my_active_match(): la partida en curso del jugador (para reconectar tras cerrar el juego).

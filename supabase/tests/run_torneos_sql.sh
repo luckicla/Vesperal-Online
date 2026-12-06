@@ -1,5 +1,5 @@
 #!/bin/bash
-# Pruebas SQL de la migración 0014 (torneos): configuración, lista abierta, inscripción, inicio con cuota y escrow,
+# Pruebas SQL de la migración 0022 (torneos): configuración, lista abierta, inscripción, inicio con cuota y escrow,
 # presentación (check-in), cierre por incomparecencia, eliminados y reparto del bote.
 # Uso: PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/run_torneos_sql.sh     (o, como root: su postgres -c "...")
 set -u

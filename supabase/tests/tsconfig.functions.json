@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "target": "ES2022", "module": "ESNext", "moduleResolution": "Bundler", "strict": true, "noEmit": true,
+    "allowImportingTsExtensions": true, "lib": ["ES2022", "DOM"], "types": [], "skipLibCheck": true
+  },
+  "files": ["fakes/deno-stubs.d.ts", "../functions/match/index.ts", "../functions/tournament/index.ts",
+            "../functions/_shared/modes.ts", "../functions/_shared/duel.ts", "../functions/_shared/coop.ts",
+            "../functions/_shared/relay.ts", "../functions/_shared/relay_engine.ts", "../functions/_shared/ffa.ts",
+            "../functions/_shared/ffa_lua.ts", "../functions/_shared/bracket.ts", "../functions/_shared/lua.ts"]
+}

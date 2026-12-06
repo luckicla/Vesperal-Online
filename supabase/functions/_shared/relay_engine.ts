@@ -53,6 +53,7 @@ const FIRST_GRACE_S = 20;
 const AFK_AFTER = 2;               // plazos seguidos
 const AFK_TURN_S = 6;
 const MAX_EVENTS_PER_STEP = 4000;
+const REACT_S = 12;                // ventana de instantáneos del rival (headless.lua, REACT_SECONDS)
 
 interface RTable {
   idx: number;
@@ -60,6 +61,7 @@ interface RTable {
   open: boolean;                   // false = el duelo terminó (la mesa cayó)
   done: boolean;                   // cumplió los turnos de la ronda y espera a las demás
   turns: { p: number; e: number }; // turnos terminados por silla en esta ronda
+  pending_end?: Side | null;       // terminó su turno y el rival tiene abierta la ventana de instantáneos (aún no cuenta)
   deadline: number | null;         // ms (reloj del turno de la mesa)
   winner: Side | null;
   closed_round: number | null;
@@ -186,7 +188,9 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
     const v = raw.view;
     const sp = t.duel?.specs?.p?.deck ?? "starter";
     const se = t.duel?.specs?.e?.deck ?? "starter";
-    t.pub = { p: publicSide(v.sides.p, sp), e: publicSide(v.sides.e, se), active: v.active, over: !!v.over };
+    // turn = de quién se espera la acción (el activo o, en la ventana de instantáneos, el rival que responde)
+    t.pub = { p: publicSide(v.sides.p, sp), e: publicSide(v.sides.e, se), active: v.active, turn: v.turn ?? v.active,
+              react: !!v.react, over: !!v.over };
   }
 
   function afkSeconds(s: RState, userId: string): number {
@@ -195,9 +199,11 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
 
   // Plazo del turno de la silla que juega ahora en esa mesa.
   function setDeadline(s: RState, t: RTable, extraS = 0): void {
-    const side: Side = t.pub?.active === "e" ? "e" : "p";
-    t.deadline = deps.now() + (afkSeconds(s, userOf(t, side)) + extraS) * 1000;
+    const side: Side = awaitedSide(t);
+    const secs = t.pub?.react ? Math.min(REACT_S, afkSeconds(s, userOf(t, side))) : afkSeconds(s, userOf(t, side));
+    t.deadline = deps.now() + (secs + extraS) * 1000;
   }
+  const awaitedSide = (t: RTable): Side => ((t.pub?.turn ?? t.pub?.active) === "e" ? "e" : "p");
 
   function bump(arr: string[], user: string): void {
     const i = arr.indexOf(user);
@@ -371,8 +377,17 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
       return;
     }
     await refreshPub(t);
+    // Un turno cuenta cuando de verdad pasa al rival: si al terminarlo se abre la ventana de instantáneos, se cuenta al
+    // cerrarse (respuesta, «no responder» o plazo). Así una mesa nunca queda «hecha» con la ventana abierta.
+    let ended: Side | null = null;
     if (actionType === "end_turn") {
-      t.turns[key] += 1;
+      if (out.react) t.pending_end = key; else ended = key;
+    } else if (t.pending_end && !out.react) {
+      ended = t.pending_end;
+      t.pending_end = null;
+    }
+    if (ended) {
+      t.turns[ended] += 1;
       if (t.turns.p >= s.round_turns && t.turns.e >= s.round_turns) {
         t.done = true;
         t.deadline = null;
@@ -380,7 +395,7 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
         return;
       }
     }
-    if (out.new_turn || actionType === "end_turn") setDeadline(s, t);
+    if (out.new_turn || ended || actionType === "end_turn") setDeadline(s, t);
   }
 
   function stepResult(s: RState, events: StepEvent[]): StepResult {
@@ -407,7 +422,8 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
   function tableView(s: RState, t: RTable): Obj {
     return {
       idx: t.idx, open: t.open, done: t.done, winner: t.winner, closed_round: t.closed_round,
-      active: t.pub?.active ?? "p", turns: { ...t.turns }, deadline_in: deadlineIn(t),
+      active: t.pub?.active ?? "p", turn: t.pub?.turn ?? t.pub?.active ?? "p", react: !!t.pub?.react,
+      turns: { ...t.turns }, deadline_in: deadlineIn(t),
       p: { user_id: userOf(t, "p"), afk: (s.afk[userOf(t, "p")] ?? 0) >= AFK_AFTER, ...t.pub.p },
       e: { user_id: userOf(t, "e"), afk: (s.afk[userOf(t, "e")] ?? 0) >= AFK_AFTER, ...t.pub.e },
     };
@@ -503,6 +519,13 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
       const due = s.tables.filter((t) => t.open && !t.done && t.deadline !== null && t.deadline <= now + 1500);
       for (const t of due) {
         if (s.over || !t.open || t.done) continue;
+        if (t.pub?.react) {
+          // vence la ventana de instantáneos: se cierra sin penalización y ataca quien terminó el turno
+          const out = parse(await deps.lua("timeout", JSON.stringify(t.duel)));
+          if (!out.ok) { t.deadline = deps.now() + REACT_S * 1000; continue; }
+          await applyOutcome(s, t, awaitedSide(t), "react_timeout", out, events);
+          continue;
+        }
         const key: Side = t.pub?.active === "e" ? "e" : "p";
         const user = userOf(t, key);
         s.afk[user] = (s.afk[user] ?? 0) + 1;
@@ -554,7 +577,7 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
             inherited = { round: s.round, from_user: mv.from_user, from_table: mv.from_table, table: me.table };
           }
         }
-        my = { table: me.table, side: me.side, can_act: !frozen && v.active === me.side, frozen, inherited, view: v };
+        my = { table: me.table, side: me.side, can_act: !frozen && (v.turn ?? v.active) === me.side, frozen, inherited, view: v };
       }
       return {
         v: 1, mode: "relay", you: userId, team, side: me?.side ?? null, bench: !!me && me.table === null,

@@ -134,7 +134,7 @@ async function matchContext(m: MatchRow): Promise<Obj> {
   ]);
   const ids = ((members.data ?? []) as Obj[]).map((r) => r.user_id as string);
   const [profiles, stats] = await Promise.all([
-    db().from("profiles").select("id, username, display_name, avatar_path, frame_item, title_item").in("id", ids),
+    db().from("profiles").select("id, username, display_name, avatar_path, frame_item, title_item, emblem_item, card_back_item, background_item").in("id", ids),
     db().from("stats_online").select("user_id, rating, wins, losses").in("user_id", ids),
   ]);
   const leagues = (Array.isArray(cfg.data?.value) ? cfg.data!.value : []) as Obj[];
@@ -144,6 +144,7 @@ async function matchContext(m: MatchRow): Promise<Obj> {
     const rating = Number(st.rating ?? 1000);
     return { user_id: mem.user_id, seat: mem.seat, team: mem.team, username: p.username ?? null, display_name: p.display_name ?? null,
              avatar_path: p.avatar_path ?? null, frame_item: p.frame_item ?? null, title_item: p.title_item ?? null,
+             emblem_item: p.emblem_item ?? null, card_back_item: p.card_back_item ?? null, background_item: p.background_item ?? null,
              rating, wins: st.wins ?? 0, losses: st.losses ?? 0, league: leagueOf(rating, leagues) };
   });
   const r = (room.data ?? {}) as Obj;

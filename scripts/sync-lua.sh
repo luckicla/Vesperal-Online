@@ -25,6 +25,19 @@ mkdir -p "$LUA/game/logic" "$LUA/game/data"
 cp "$SRC"/game/logic/*.lua "$LUA/game/logic/"
 cp "$SRC"/game/data/*.lua "$LUA/game/data/"
 
+# Reglas de modos que aún no están en la rama principal del juego (cooperativo y FFA, rama online-fase2 de luckicla/Vesperal):
+# se toma la copia guardada en _shared/lua/fallback/ SOLO si el checkout no trae el archivo. Cuando el juego publique esos
+# archivos se usan los suyos y esta copia deja de leerse (se puede borrar entonces).
+FALLBACK="$LUA/fallback/game"
+if [ -d "$FALLBACK" ]; then
+  for f in $(cd "$FALLBACK" && find . -name '*.lua' | sed 's|^\./||'); do
+    if [ ! -f "$LUA/game/$f" ]; then
+      cp "$FALLBACK/$f" "$LUA/game/$f"
+      echo "Aviso: game/$f no está en el checkout del juego; uso la copia de _shared/lua/fallback/game/$f" >&2
+    fi
+  done
+fi
+
 COMMIT="desconocido"
 if git -C "$SRC" rev-parse HEAD >/dev/null 2>&1; then COMMIT="$(git -C "$SRC" rev-parse HEAD)"; fi
 

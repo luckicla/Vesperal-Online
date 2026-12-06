@@ -1,4 +1,4 @@
--- Vesperal Online · 0014 · Torneos: configuración, inscripción abierta, presentación a la partida, cierre por
+-- Vesperal Online · 0022 · Torneos: configuración, inscripción abierta, presentación a la partida, cierre por
 -- incomparecencia, jugadores eliminados y reparto del bote.
 --
 -- RPC del cliente: tournament_create, tournament_set_config, tournament_list_open, tournament_join, tournament_start,

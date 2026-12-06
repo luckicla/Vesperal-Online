@@ -1,4 +1,4 @@
--- Vesperal Online · 0012 · Modo relevos (relay)
+-- Vesperal Online · 0020 · Modo relevos (relay)
 --  * activa `relay` en server_config.modes_enabled (room_start deja de rechazarlo con mode_not_available);
 --  * normas propias del modo: round_turns (turnos por silla y ronda, 1-4, por defecto 2) y rotation (auto/fixed/random)
 --    además de win, rounds, team_hp y team_names, que ya limpiaba 0004. `_rules_clean` se envuelve sin copiar su cuerpo:

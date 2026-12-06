@@ -77,7 +77,7 @@ while (true) {
   if (m.finished) break;
   assert(++n < 3000, "demasiadas iteraciones");
   const s = m.state;
-  const cands = s.tables.filter((t) => t.open && !t.done && !afk.has(t.duel.players[t.pub.active].user_id));
+  const cands = s.tables.filter((t) => t.open && !t.done && !afk.has(t.duel.players[t.pub.turn ?? t.pub.active].user_id));
   let out;
   if (!cands.length) {
     // todos esperan al plazo: se fuerza vencido el de la mesa (como un poll tras el plazo) moviendo el reloj del estado
@@ -85,14 +85,15 @@ while (true) {
     out = await h.timeout(s); timeouts++;
   } else {
     const t = cands[Math.floor(Math.random() * cands.length)];
-    const side = t.pub.active, u = t.duel.players[side].user_id;
+    const side = t.pub.turn ?? t.pub.active, u = t.duel.players[side].user_id;
     const v = await h.view(s, u);
     const o = v.my.view.options; const acts = [];
     for (const hnd of o?.hand ?? []) if (hnd.playable) { const tg = hnd.targets[Math.floor(Math.random() * hnd.targets.length)]; acts.push({ type: "play", index: hnd.index, uid: hnd.uid, ...(tg.none ? {} : { target: tg }) }); }
     if (o?.poker.canPlay && Math.random() < 0.7) acts.push({ type: "poker_play" });
-    const act = acts.length && Math.random() > 0.2 ? acts[Math.floor(Math.random() * acts.length)] : { type: "end_turn" };
+    const pass = { type: o?.react ? "react_pass" : "end_turn" };   // en la ventana de instantáneos se deja pasar
+    const act = acts.length && Math.random() > 0.2 ? acts[Math.floor(Math.random() * acts.length)] : pass;
     out = await h.act(s, u, act);
-    if (!out.ok) out = await h.act(s, u, { type: "end_turn" });
+    if (!out.ok) out = await h.act(s, u, pass);
   }
   assert(out.ok, out.error);
   if (out.state.round !== s.round) rot++;

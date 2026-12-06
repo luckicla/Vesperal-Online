@@ -1,4 +1,4 @@
--- Vesperal Online · 0015 · Tienda 2: cosméticos de perfil, ofertas rotativas deterministas, lotes y compra autoritativa
+-- Vesperal Online · 0023 · Tienda 2: cosméticos de perfil, ofertas rotativas deterministas, lotes y compra autoritativa
 --
 -- RPC del cliente (todas security definer, solo `authenticated`):
 --   get_shop()                           (rehecha) escaparate de hoy: objetos con precio de hoy y si ya los tienes, ofertas del día y

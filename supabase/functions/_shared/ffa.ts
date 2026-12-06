@@ -3,7 +3,7 @@
 //   * turnos en orden, cada acción lleva su rival (`foe` = id de usuario); eliminación a 0 de vida; clasificación = orden
 //     inverso de eliminación; guardia (tope de vida que te pueden quitar entre dos turnos tuyos); muerte súbita desde la
 //     ronda `sudden_round`; plazo de turno acotado por jugadores; desconexión: 3 plazos seguidos = eliminado;
-//   * el bote se reparte por puesto (80 %) y por bajas (20 %): `state.payout_user` lo lee escrow_settle (migración 0013).
+//   * el bote se reparte por puesto (80 %) y por bajas (20 %): `state.payout_user` lo lee escrow_settle (migración 0021).
 // deno-lint-ignore-file no-explicit-any
 import { callFfa } from "./ffa_lua.ts";
 import type { ModeHandler, Obj, StepEvent, StepResult } from "./types.ts";
