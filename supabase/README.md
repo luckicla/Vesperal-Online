@@ -37,6 +37,14 @@ lua scripts/test-headless.lua <game/> 30          # texlua, lua5.3 o lua5.4
 # SQL: base nueva `vtest` + simulación de auth/storage + todas las migraciones + recorrido de RPC y RLS
 PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/run_sql_tests.sh
 
+# Torneos: lógica pura de los cinco formatos 4-32 jugadores (Node 22, sin Deno ni base de datos)
+node --test supabase/tests/bracket.test.ts
+# Torneos: la Edge Function `tournament` entera contra una base de datos falsa en memoria
+node --import ./supabase/tests/fakes/register.mjs --test supabase/tests/tournament_fn.test.ts
+tsc -p supabase/tests/tsconfig.json                # tipos (tsc --strict)
+# Torneos: SQL de la migración 0014 (config, lista abierta, inscripción, cuota/escrow, check-in, cierre, eliminados, bote)
+PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/run_torneos_sql.sh
+
 # SQL + Lua juntos: un duelo ranked completo contra las migraciones reales (init, act con versión, cierre, Elo)
 PGHOST=... PGPORT=... PGUSER=postgres python3 supabase/tests/integration_match.py <game/>
 ```
@@ -75,6 +83,10 @@ Al registrarse, un trigger crea perfil (nombre provisional `u_xxxxxxxx`, o el de
 | `heartbeat("where", detail, room_id)` | Presencia (caduca a los 45 s). Devuelve `{server_time, invites}`. |
 | `room_create / join / leave / set_ready / set_team / update_rules / kick / start / state` | Salas. Ver abajo. |
 | `invite_send / invite_respond / my_invites` | Invitaciones a amigos (caducan a los 10 min). |
+| `tournament_create(rules, bet, max_players, config)` *(0014)* | Crea la sala del torneo (`rules`: `format`, `seeding`, `best_of`, normas comunes; `config`: `title` ≤24, `public`, `show_seconds`, `max_forfeits`, `payout` = `winner`/`podium`). |
+| `tournament_set_config(room_id, config)` / `tournament_list_open("limit")` / `tournament_join(room_id)` *(0014)* | Cambiar la config (anfitrión, sala previa), lista de torneos públicos con plazas, inscripción (público, o privado con invitación). |
+| `tournament_start(room_id, kick_unready)` *(0014)* | Como `room_start`, quitando antes a quien no puede pagar la cuota o tiene mazo no válido. Devuelve `removed`. |
+| `tournament_checkin(match_id)` / `tournament_get(tournament_id)` / `tournament_mine()` *(0014)* | Presentarse a la partida, vista completa del torneo (miembros y espectadores si es público), mis torneos abiertos. |
 | `queue_join(mode, rating) / queue_leave / queue_poll` | Cola `ranked` o `duel`. `rating` se ignora: el servidor usa el real. Ventana ±100 que crece 25 por segundo hasta ±600. |
 
 ### Salas y apuestas
@@ -112,4 +124,15 @@ La vista nunca lleva la mano, el mazo ni la mano de póker del rival. Los evento
 Motor: `_shared/lua/headless.lua` ejecuta `logic/fight.lua` del juego tal cual (sin modificarlo) con `F.setEnv` (emit acumula, wait no espera). **Diferencias con el juego en solitario**: el segundo en jugar no recibe compensación; las cartas instantáneas solo se juegan en el propio turno (TODO: ventana de reacción en el turno del rival); no hay reliquias.
 Modos `coop`, `relay` y `ffa`: `_shared/modes.ts` ya tiene el registro y la interfaz `ModeHandler` (`init/act/timeout/view/turnSeconds`); devuelven 501 `mode_not_implemented`, y `room_start` los rechaza hasta que se añadan a `server_config.modes_enabled`.
 
-**`tournament`**: `advance` (idempotente, cualquier miembro). Primera llamada: siembra (`random` o `rating`) y primera ronda con byes para los mejores sembrados; cada partida es una sala hija 1 contra 1 (`tournament_match_create`, con los mazos de ese momento). Llamadas siguientes: si la ronda terminó, empareja la siguiente; al acabar la final reparte el bote al campeón. Solo `single_elim`; `double_elim`, `round_robin`, `swiss`, `groups_then_elim` devuelven 501 `format_not_implemented` (interfaz `TournamentFormat` en `_shared/bracket.ts`). Los clientes ven su partida actual en `room_state(...).my_match_id`.
+**`tournament`**: `advance` (idempotente, cualquier miembro) y `withdraw` (retirarse). Cinco formatos, todos en `_shared/bracket.ts` (lógica pura, probada sin base de datos):
+- `single_elim`: cuadro con byes para los mejores sembrados. `double_elim`: cuadro de ganadores (W), de perdedores (L, 2(k-1) rondas) y gran final F1 con revancha F2 solo si gana el de perdedores.
+- `round_robin` (liguilla, método del círculo, una ronda no empieza hasta acabar la anterior), `swiss` (ceil(log2 n) rondas, emparejado por puntos sin repetir rival, descanso para el peor sin descanso previo) y `groups_then_elim` (grupos de liguilla 2/4/8 de hasta 5 jugadores, reparto en serpiente, pasan 2 por grupo y eliminatoria cruzada sin primer cruce del mismo grupo).
+- Desempates de las tablas: puntos (1 por victoria), victorias entre los empatados, diferencia de partidas de las series, Buchholz y sembrado.
+- Siembra `random` o `rating`. Cada partida es una sala hija 1 contra 1 (`tournament_match_create`, con los mazos de ese momento) al mejor de `best_of`; en las eliminatorias cada partida se crea en cuanto se conocen sus dos jugadores.
+- **Plazo para presentarse** (`tournament_config.show_seconds`, 60-900 s, 180 por defecto): el cliente llama a `tournament_checkin(match_id)` al entrar en su partida (o su latido de presencia lleva la sala hija). Vencido el plazo: pierde quien no entró; si no entra nadie, pasa el mejor sembrado en las eliminatorias y no suma nadie en las tablas. La partida hija se cierra con `tournament_match_close` (estado `over`, evento `match_end`).
+- **Faltas**: no presentarse o perder por 3 plazos de turno (`result.reason = timeout`) suma una falta; con `max_forfeits` (2) quedas fuera: tus partidas pendientes se pierden sin jugarse. Una partida cerrada sin ganador por `maintenance()` da falta a los dos. `withdraw` te saca del torneo (pierdes la partida en juego y las siguientes). Si el mazo de alguien ya no vale al emparejar, pierde por incomparecencia.
+- **Cuota y bote**: `rooms.bet` por jugador, bloqueada en `escrow` en `room_start`. Al acabar, `tournament_complete` reparte todo al campeón (`payout = winner`) o 60/30/10 entre el podio (`podium`, los empates comparten), suma `tournaments_played` y `tournaments_won` y cierra la sala; es idempotente. Antes de empezar, `tournament_start` saca de la inscripción a quien ya no pueda pagar la cuota o tenga un mazo no válido (y, si se pide, a quien no esté listo).
+- Los eliminados y retirados se anotan en `tournament_out` y `_prepare_enter` ya no los cuenta como «en partida».
+- Los clientes leen todo con la RPC `tournament_get` (cuadro, jugadores con perfil, mi partida, `stale` = conviene llamar a `advance`) y llaman a `advance` cuando `stale` sea true y cada ~20 s mientras tengan el cuadro abierto. Sin tarea programada, el torneo solo avanza mientras alguien lo mira; `maintenance()` lo cierra y devuelve el bote a las 12 horas.
+
+Cuadro (`tournaments.bracket`): `{format, seeding, players, seeds, opts, rounds:[{id, stage, round, depth, matches:[{id, slot, a, b, a_src, b_src, status, winner, loser, score:{a,b}, reason, match_id, started_at, show_by, group?, reset?}]}], tables, placements, champion, dropped, forfeits, groups?, swiss_total?, rev, advancing_at}`. `stage`: `main` (simple), `w`/`l`/`f` (doble), `league`, `swiss`, `group` + `ko`. `status`: `pending`, `playing`, `done`, `bye`, `void` (hueco que nunca tendrá jugador). `a_src`/`b_src` dicen de dónde sale cada hueco (`{k:"w"|"l", m:id}` ganador/perdedor de otra partida, `{k:"grp", g, r}` puesto de un grupo, `{k:"void"}`), así el cliente dibuja las líneas del cuadro antes de que se conozcan los jugadores. Los clientes ven su partida actual en `room_state(...).my_match_id` y en `tournament_get(...).my`.

@@ -60,13 +60,14 @@ Todas con RLS. "Lectura propia" significa `auth.uid() = user_id`.
 - **Amigos:** `friend_request(user_id)`, `friend_respond(user_id, accept)`, `friend_remove(user_id)`, `friends_list()` (con presencia y foto).
 - **Presencia:** `heartbeat(where, detail, room_id)` (caduca a los 45 s).
 - **Salas:** `room_create(mode, rules, bet, max_players)`, `room_join(code_or_id)`, `room_leave(room_id)`, `room_set_ready(room_id, ready)`, `room_set_team(room_id, team)`, `room_update_rules(room_id, rules, bet)` (solo el anfitrión), `room_kick(room_id, user_id)`, `room_start(room_id)` (bloquea las apuestas en `escrow` y crea la partida o el torneo), `room_state(room_id)`, `invite_send(user_id, room_id)`, `invite_respond(invite_id, accept)`, `my_invites()`.
+- **Torneos (migración 0014):** `tournament_create(rules, bet, max_players, config)`, `tournament_set_config(room_id, config)`, `tournament_list_open("limit")`, `tournament_join(room_id)`, `tournament_start(room_id, kick_unready)`, `tournament_checkin(match_id)`, `tournament_get(tournament_id)`, `tournament_mine()`.
 - **Emparejamiento:** `queue_join(mode, rating)`, `queue_leave()`, `queue_poll()`.
 
 **Edge Functions** (`POST /functions/v1/<nombre>` con el token del usuario):
 - `match`, con dos acciones:
   - `{op:"poll", match_id, since}` devuelve los eventos nuevos y la vista del estado para ese jugador (sin ver la mano del rival).
   - `{op:"act", match_id, version, action}` aplica la acción con las reglas del juego, guarda, añade eventos y reparte el oro al terminar.
-- `tournament`: `{op:"advance", tournament_id}` empareja la siguiente ronda.
+- `tournament`: `{op:"advance", tournament_id}` recoge resultados, aplica incomparecencias y empareja lo que toque; `{op:"withdraw", tournament_id}` retira al jugador.
 
 ## 5. Modos y normas (`rooms.rules`)
 
@@ -95,6 +96,8 @@ Comunes a todos los modos: `bet` (0 = sin apuesta; se reparte al ganador o al eq
   - `format`: `single_elim`, `double_elim`, `round_robin`, `swiss` o `groups_then_elim`.
   - `seeding`: `random` o `rating`.
   - `match_mode`: `duel`, con su `best_of`.
+  - Configuración propia (`tournament_config`, fuera de `rules`): `title` (24), `public` (sale en la lista de abiertos), `show_seconds` (plazo para presentarse a cada partida, 60-900), `max_forfeits` (faltas antes de quedar fuera, 1-5) y `payout` (`winner` o `podium` 60/30/10).
+  - Cuota = `bet` por jugador (escrow al empezar). Sin presentarse a tiempo se pierde la partida; con `max_forfeits` faltas quedas fuera.
 
 ## 6. Pantallas (en `game/online/scenes/`) y quién las hace
 
