@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Copia las reglas del juego (luckicla/Vesperal) para que la Edge Function `match` las ejecute con wasmoon.
+#
+# Uso: scripts/sync-lua.sh <carpeta de un checkout de luckicla/Vesperal>
+#   (en el workflow: git clone --depth 1 https://github.com/luckicla/Vesperal.git "$RUNNER_TEMP/Vesperal")
+#
+# Hace dos cosas:
+#   1. copia game/logic/*.lua y game/data/*.lua a supabase/functions/_shared/lua/game/{logic,data}/
+#   2. genera supabase/functions/_shared/lua/bundle.ts con el texto de los módulos Lua que usa el servidor
+#      (json.lua y headless.lua de esta carpeta + los del juego), para que el despliegue no dependa de archivos sueltos.
+# Ambos resultados están en .gitignore: se regeneran en cada despliegue. No toca el juego (solo lo lee).
+set -euo pipefail
+
+SRC="${1:-}"
+if [ -z "$SRC" ] || [ ! -f "$SRC/game/logic/fight.lua" ]; then
+  echo "Uso: $0 <checkout de luckicla/Vesperal> (no encuentro game/logic/fight.lua en '${SRC}')" >&2
+  exit 1
+fi
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+LUA="$ROOT/supabase/functions/_shared/lua"
+
+rm -rf "$LUA/game"
+mkdir -p "$LUA/game/logic" "$LUA/game/data"
+cp "$SRC"/game/logic/*.lua "$LUA/game/logic/"
+cp "$SRC"/game/data/*.lua "$LUA/game/data/"
+
+COMMIT="desconocido"
+if git -C "$SRC" rev-parse HEAD >/dev/null 2>&1; then COMMIT="$(git -C "$SRC" rev-parse HEAD)"; fi
+
+# Módulos que carga el servidor (nombre de require -> archivo)
+python3 - "$LUA" "$COMMIT" <<'PY'
+import json, os, sys
+lua, commit = sys.argv[1], sys.argv[2]
+mods = {
+    "json": "json.lua",
+    "headless": "headless.lua",
+    "logic.fight": "game/logic/fight.lua",
+    "data.cards": "game/data/cards.lua",
+    "data.poker": "game/data/poker.lua",
+    "data.content": "game/data/content.lua",
+    "data.sucesos": "game/data/sucesos.lua",
+}
+out = ["// GENERADO por scripts/sync-lua.sh. No editar ni subir al repositorio.",
+       "export const LUA_SOURCE_COMMIT = %s;" % json.dumps(commit),
+       "export const LUA_MODULES: Record<string, string> = {"]
+for name, rel in mods.items():
+    with open(os.path.join(lua, rel), encoding="utf-8") as f:
+        out.append("  %s: %s," % (json.dumps(name), json.dumps(f.read())))
+out.append("};")
+with open(os.path.join(lua, "bundle.ts"), "w", encoding="utf-8") as f:
+    f.write("\n".join(out) + "\n")
+PY
+
+echo "Lua sincronizado desde $SRC ($COMMIT)"

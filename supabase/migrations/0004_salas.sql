@@ -532,7 +532,7 @@ begin
     insert into public.tournaments (room_id, format, seeding, bracket, round)
       values (v_room.id, v_room.rules->>'format', v_room.rules->>'seeding',
               jsonb_build_object('players', (select jsonb_agg(m.user_id order by m.seat) from public.room_members m where m.room_id = v_room.id),
-                                 'rounds', '[]'::jsonb), 0);
+                                 'rounds', '[]'::jsonb, 'rev', 0), 0);
   else
     insert into public.matches (room_id, mode, state, version)
       values (v_room.id, v_room.mode,
@@ -784,6 +784,13 @@ begin
     update public.rooms r set status = 'finished' where r.id = v_m.room_id;
     perform public.escrow_refund(v_m.room_id);
     v_n_m := v_n_m + 1;
+  end loop;
+  -- torneos que llevan 12 horas sin terminar: se cierran y se devuelve el bote
+  for v_m in select r.id as room_id from public.rooms r
+              where r.mode = 'tournament' and r.status = 'playing' and r.created_at < now() - interval '12 hours' loop
+    update public.rooms r set status = 'finished' where r.id = v_m.room_id;
+    perform public.escrow_refund(v_m.room_id);
+    update public.presence p set "where" = 'online', room_id = null where p.room_id = v_m.room_id;
   end loop;
   -- salas previas abandonadas: nadie del grupo ha dado señales de vida en 30 minutos
   delete from public.rooms r
