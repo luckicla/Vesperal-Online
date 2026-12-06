@@ -339,7 +339,8 @@ declare v_me uuid := public._uid();
 begin
   return (select coalesce(jsonb_agg(jsonb_build_object(
             'room_id', r.id, 'status', r.status, 'title', c.title, 'format', r.rules->>'format',
-            'tournament_id', t.id,
+            'tournament_id', t.id, 'bet', r.bet, 'max_players', r.max_players, 'config', public._tournament_config_json(r.id),
+            'players', (select count(*) from public.room_members x where x.room_id = r.id),
             'out', exists (select 1 from public.tournament_out o where o.room_id = r.id and o.user_id = v_me)
           ) order by r.created_at desc), '[]'::jsonb)
             from public.room_members m
