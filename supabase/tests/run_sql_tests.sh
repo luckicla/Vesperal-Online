@@ -69,6 +69,7 @@ ok "RLS presence ajena"  "0" "$(as $A "select count(*) from presence where user_
 # --- tienda y oro
 q -c "update wallets set gold = 1000 where user_id in ('$A','$B','$C','$D')" >/dev/null
 ok "buy_pack"            "4" "$(as $A "select jsonb_array_length(buy_pack('vela')->'cards');")"
+q -c "update wallets set gold = 50 where user_id = '$D'" >/dev/null
 ok "buy_pack sin oro"    "insufficient_gold" "$(as $D "select buy_pack('arcano'); select buy_pack('arcano'); select buy_pack('arcano'); select buy_pack('arcano'); select buy_pack('arcano'); select buy_pack('arcano');")"
 ok "pack inexistente"    "item_not_found" "$(as $A "select buy_pack('nada');")"
 ok "buy_item deck"       "deck:ember" "$(as $A "select buy_item('deck:ember')->>'item';")"
@@ -203,7 +204,7 @@ ok "state settings.data"  "50" "$(as $A "select get_my_state()->'settings'->'dat
 ok "import una vez"      "already_imported" "$(as $D "select import_local_profile('[]', 0, '{}');")"
 
 # --- tienda: rotación
-ok "get_shop"            "16" "$(as $A "select jsonb_array_length(get_shop()->'items');")"
+ok "get_shop"            "59" "$(as $A "select jsonb_array_length(get_shop()->'items');")"
 ok "rotación creada"     "1" "$(srv "select count(*) from shop_rotation")"
 # probabilidades del sobre de vela: sin 'Común' (odds {0,.9,.08,.02}); la última carta sube +1 el 20%
 q -c "update wallets set gold = 10000000 where user_id = '$C'" >/dev/null
@@ -222,6 +223,102 @@ SQL
 )
 echo "distribución de 1600 cartas de vela (rareza:cantidad): $(echo $PACKS | tr '\n' ' ')"
 ok "vela sin comunes"    "" "$(echo "$PACKS" | grep '^1:')"
+
+# --- tienda 2 (0015): ofertas deterministas, buy_offer, lotes, cosméticos equipados
+ok "shop daily 3"        "3" "$(as $A "select jsonb_array_length(get_shop()->'daily');")"
+ok "shop weekly 3"       "3" "$(as $A "select jsonb_array_length(get_shop()->'weekly');")"
+ok "shop banners"        "5" "$(as $A "select jsonb_array_length(get_shop()->'banners');")"
+ok "shop cuenta atrás"   "t" "$(as $A "select ((get_shop()->>'daily_ends')::timestamptz > now() and (get_shop()->>'weekly_ends')::timestamptz >= (get_shop()->>'daily_ends')::timestamptz);")"
+ok "rotación determinista" "t" "$(srv "select _shop_compute('2026-12-06') = _shop_compute('2026-12-06')")"
+ok "rotación cambia con la fecha" "t" "$(srv "select count(distinct _shop_compute(d::date)->'daily') > 1 from generate_series('2026-12-01'::date, '2026-12-10'::date, '1 day') d")"
+ok "semana estable"      "1" "$(srv "select count(distinct _shop_compute(d::date)->'weekly') from generate_series('2026-12-07'::date, '2026-12-13'::date, '1 day') d")"
+ok "semana cambia"       "t" "$(srv "select count(distinct _shop_compute(d::date)->'weekly') > 1 from generate_series('2026-11-02'::date, '2027-01-25'::date, '7 day') d")"
+ok "día sin repetir con semana" "0" "$(srv "select count(*) from (select e->>'id' i from jsonb_array_elements(_shop_rot(null)->'daily') e intersect select e->>'id' from jsonb_array_elements(_shop_rot(null)->'weekly') e) z")"
+ok "descuentos en rango" "t" "$(srv "select bool_and((e->>'percent')::int between 15 and 50) from jsonb_array_elements(_shop_rot(null)->'offers') e")"
+ok "un sobre en el día"  "pack" "$(srv "select kind from shop_items where id = _shop_rot(null)->'daily'->0->>'id'")"
+q -c "update wallets set gold = 100000 where user_id in ('$A', '$B')" >/dev/null
+OFF=$(srv "select _shop_rot(null)->'weekly'->1->>'id'")
+OFFP=$(as $A "select (select (x->>'price_today')::int from jsonb_array_elements(get_shop()->'items') x where x->>'id' = '$OFF');")
+ok "get_shop marca la oferta" "weekly" "$(as $A "select (select x->>'scope' from jsonb_array_elements(get_shop()->'items') x where x->>'id' = '$OFF');")"
+NOOFF=$(srv "select id from shop_items where kind = 'frame' and id not in (select e->>'id' from jsonb_array_elements(_shop_rot(null)->'offers') e) order by id limit 1")
+ok "no es oferta"        "not_in_offer" "$(as $A "select buy_offer('$NOOFF');")"
+ok "buy_offer inexistente" "item_not_found" "$(as $A "select buy_offer('frame:nada');")"
+ok "buy_offer sin sesión" "not_authenticated" "$(psql -qX -At -d $DB 2>&1 <<SQL | grep -m1 '^ERROR:' | sed 's/^ERROR:  //'
+begin; set local role authenticated; select buy_offer('$OFF'); commit;
+SQL
+)"
+ok "buy_offer precio cambiado" "price_changed" "$(as $A "select buy_offer('$OFF', $OFFP + 1);")"
+ok "buy_offer pack"      "wrong_kind" "$(as $A "select buy_offer('pack:vela');")"
+G0=$(srv "select gold from wallets where user_id = '$A'")
+ok "buy_offer ok"        "$OFF" "$(as $A "select buy_offer('$OFF', $OFFP)->>'item';")"
+ok "buy_offer cobra el precio de hoy" "$((G0 - OFFP))" "$(srv "select gold from wallets where user_id = '$A'")"
+ok "buy_offer libro"     "1" "$(srv "select count(*) from gold_ledger where user_id = '$A' and ref = '$OFF' and delta = -$OFFP")"
+ok "buy_offer repetido"  "already_owned" "$(as $A "select buy_offer('$OFF');")"
+q -c "update wallets set gold = 0 where user_id = '$D'" >/dev/null
+ok "buy_offer sin oro"   "insufficient_gold" "$(as $D "select buy_offer('$(srv "select _shop_rot(null)->'weekly'->2->>'id'")');")"
+ok "buy_item bundle"     "wrong_kind" "$(as $A "select buy_item('bundle:brasas');")"
+ok "buy_item cosmético"  "frame:oro_viejo" "$(as $A "select buy_item('frame:oro_viejo')->>'item';")"
+ok "buy_item repetido"   "already_owned" "$(as $A "select buy_item('frame:oro_viejo');")"
+ok "poseído en get_shop" "true" "$(as $A "select (select x->>'owned' from jsonb_array_elements(get_shop()->'items') x where x->>'id' = 'frame:oro_viejo');")"
+# lotes: precio completo, y proporcional si ya tienes parte
+ok "lote precio completo" "700" "$(as $B "select (select x->>'price_today' from jsonb_array_elements(get_shop()->'items') x where x->>'id' = 'bundle:brasas');")"
+ok "lote buy_offer"      "4" "$(as $B "select jsonb_array_length(buy_offer('bundle:brasas', 700)->'granted');")"
+ok "lote cobra 700"      "99300" "$(srv "select gold from wallets where user_id = '$B'")"
+ok "lote da el marco"    "true" "$(srv "select cosmetics->'owned'->'frame'->>'frame:brasas' from inventory where user_id = '$B'")"
+ok "lote repetido"       "already_owned" "$(as $B "select buy_offer('bundle:brasas');")"
+q -c "update inventory set cosmetics = '{}' where user_id = '$C'; update wallets set gold = 5000 where user_id = '$C'" >/dev/null
+ok "tengo una parte del lote" "t" "$(as $C "select buy_item('frame:brasas')->>'price' = '250';")"
+LQ=$(as $C "select (select (x->>'price_today')::int from jsonb_array_elements(get_shop()->'items') x where x->>'id' = 'bundle:brasas');")
+ok "lote descuenta lo que tienes" "520" "$LQ"
+ok "lote parcial cobra lo mismo" "$LQ" "$(as $C "select buy_offer('bundle:brasas', $LQ)->>'price';")"
+ok "lote precio estaba mal" "price_changed" "$(as $D "select buy_offer('bundle:marea', 1);")"
+ok "lote roto no_available" "not_available" "$(srv "insert into shop_items(id, kind, price, data) values ('bundle:roto','bundle',100,'{\"items\":[\"frame:no_existe\"]}'::jsonb)" >/dev/null; as $B "select buy_offer('bundle:roto');")"
+q -c "delete from shop_items where id = 'bundle:roto'" >/dev/null
+# sobres online
+PPK=$(as $A "select (select (x->>'price_today')::int from jsonb_array_elements(get_shop()->'items') x where x->>'id' = 'pack:vela');")
+ok "open_pack precio cambiado" "price_changed" "$(as $A "select open_pack_online('vela', $PPK + 7);")"
+ok "open_pack ok"        "4" "$(as $A "select jsonb_array_length(open_pack_online('vela', $PPK)->'cards');")"
+ok "open_pack inexistente" "item_not_found" "$(as $A "select open_pack_online('nada');")"
+ok "open_pack no pack"   "item_not_found" "$(as $A "select open_pack_online('frame:oro_viejo');")"
+# equipar y perfil público
+ok "equipar sin tenerlo" "not_owned" "$(as $A "select equip_cosmetic('frame', 'frame:arcano');")"
+ok "equipar tipo malo"   "invalid_kind" "$(as $A "select equip_cosmetic('sombrero', 'x');")"
+ok "equipar tipo cruzado" "not_owned" "$(as $A "select equip_cosmetic('title', 'frame:oro_viejo');")"
+ok "equipar marco"       "frame:oro_viejo" "$(as $A "select equip_cosmetic('frame', 'frame:oro_viejo')->>'item';")"
+as $B "select equip_cosmetic('card_back', 'card_back:brasas');" >/dev/null
+ok "equipar dorso"       "card_back:brasas" "$(as $B "select equip_cosmetic('card_back', 'card_back:brasas')->>'item';")"
+ok "emblema equipado"    "emblem:llama" "$(as $B "select equip_cosmetic('emblem', 'emblem:llama')->>'item';")"
+ok "ve cosméticos ajenos" "frame:oro_viejo" "$(as $B "select get_cosmetics(jsonb_build_array('$A'::text))->'$A'->>'frame';")"
+ok "ve el dorso ajeno"   "card_back:brasas" "$(as $A "select get_cosmetics(jsonb_build_array('$B'::text))->'$B'->>'card_back';")"
+ok "get_my_state equipado" "card_back:brasas" "$(as $B "select get_my_state()->'inventory'->'cosmetics'->'equipped'->>'card_back';")"
+ok "get_my_state perfil" "frame:oro_viejo" "$(as $A "select get_my_state()->'profile'->>'frame_item';")"
+ok "get_profile marco"   "frame:oro_viejo" "$(as $B "select get_profile('$A')->>'frame_item';")"
+ok "quitar marco"        "" "$(as $A "select equip_cosmetic('frame', null)->>'item';")"
+ok "quitado visible"     "" "$(as $B "select get_cosmetics(jsonb_build_array('$A'::text))->'$A'->>'frame';")"
+ok "get_cosmetics >50"   "invalid_data" "$(as $A "select get_cosmetics((select jsonb_agg(gen_random_uuid()::text) from generate_series(1, 51)));")"
+ok "get_cosmetics no array" "invalid_data" "$(as $A "select get_cosmetics('{}'::jsonb);")"
+q -c "update friendships set status = 'blocked', requested_by = '$B' where a = least('$A'::uuid,'$B'::uuid) and b = greatest('$A'::uuid,'$B'::uuid)" >/dev/null
+ok "bloqueado no ve cosméticos" "{}" "$(as $A "select get_cosmetics(jsonb_build_array('$B'::text));")"
+q -c "update friendships set status = 'accepted', requested_by = '$A' where status = 'blocked' and requested_by = '$B'" >/dev/null
+# seguridad (RLS y permisos): nada de escribir cosméticos, ofertas ni oro desde el cliente
+ok "no escribe frame_item"  "permission denied" "$(as $A "update profiles set frame_item = 'frame:arcano' where id = '$A';")"
+ok "no escribe emblem_item" "permission denied" "$(as $A "update profiles set emblem_item = 'emblem:corona' where id = '$A';")"
+ok "no escribe inventario"  "permission denied" "$(as $A "update inventory set cosmetics = '{}';")"
+ok "no escribe tienda"      "permission denied" "$(as $A "update shop_items set price = 0;")"
+ok "no escribe rotación"    "permission denied" "$(as $A "insert into shop_rotation(day, items) values (current_date + 5, '{}');")"
+ok "no llama shop_rotate"   "permission denied" "$(as $A "select shop_rotate(null);")"
+ok "no llama _buy_core"     "permission denied" "$(as $A "select _buy_core('$A', (select s from shop_items s limit 1), null);")"
+ok "no llama _grant_item"   "permission denied" "$(as $A "select _grant_item('$A', (select s from shop_items s where id = 'frame:arcano'));")"
+ok "anon no tiene tienda"   "permission denied" "$(psql -qX -At -d $DB 2>&1 <<SQL | grep -m1 '^ERROR:' | sed 's/^ERROR:  //'
+begin; set local role anon; select get_shop(); commit;
+SQL
+)"
+ok "anon no compra"         "permission denied" "$(psql -qX -At -d $DB 2>&1 <<SQL | grep -m1 '^ERROR:' | sed 's/^ERROR:  //'
+begin; set local role anon; select buy_offer('frame:arcano'); commit;
+SQL
+)"
+ok "aún un marco ajeno intacto" "1" "$(srv "select count(*) from profiles where frame_item is null and id = '$A'")"
+ok "oferta no puede poner precio" "price_changed" "$(as $D "select buy_offer('$(srv "select _shop_rot(null)->'weekly'->2->>'id'")', 1);")"
 
 # --- torneo: sala, inicio, partida hija y cierre con bote
 E=55555555-5555-5555-5555-555555555555
