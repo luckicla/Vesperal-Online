@@ -1,10 +1,12 @@
 name: Supabase
 
-# Aplica las migraciones y despliega las Edge Functions en el proyecto de Supabase.
+# Aplica las migraciones, despliega las Edge Functions y deja la autenticación como pide el proyecto (solo correo).
 # Secretos necesarios (Settings > Secrets and variables > Actions):
-#   SUPABASE_ACCESS_TOKEN   token personal de Supabase (https://supabase.com/dashboard/account/tokens)
-#   SUPABASE_PROJECT_REF    referencia del proyecto (la parte «xxxx» de https://xxxx.supabase.co)
-#   SUPABASE_DB_PASSWORD    contraseña de la base de datos del proyecto
+#   SUPABASE_ACCESS_TOKEN       token personal de Supabase (https://supabase.com/dashboard/account/tokens)
+#   SUPABASE_PROJECT_REF        referencia del proyecto (la parte «xxxx» de https://xxxx.supabase.co)
+#   SUPABASE_DB_PASSWORD        contraseña de la base de datos del proyecto
+#   SUPABASE_SERVICE_ROLE_KEY   clave secreta (sb_secret_...): las funciones la usan como SB_SECRET_KEY
+#   SUPABASE_URL                URL del proyecto (solo para comprobar que apunta al proyecto correcto)
 # Opcional: VESPERAL_REPO_TOKEN, token de solo lectura si luckicla/Vesperal es privado.
 on:
   push:
@@ -32,10 +34,15 @@ jobs:
       VESPERAL_REPO_TOKEN: ${{ secrets.VESPERAL_REPO_TOKEN }}
     steps:
       - name: Comprobar secretos
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
         run: |
-          for v in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF; do
+          for v in SUPABASE_ACCESS_TOKEN SUPABASE_DB_PASSWORD SUPABASE_PROJECT_REF SUPABASE_URL SUPABASE_SERVICE_ROLE_KEY; do
             if [ -z "${!v}" ]; then echo "::error::Falta el secreto $v"; exit 1; fi
           done
+          case "$SUPABASE_SERVICE_ROLE_KEY" in sb_secret_*) ;; *) echo "::error::SUPABASE_SERVICE_ROLE_KEY debe ser una clave sb_secret_..."; exit 1;; esac
+          if [ "$SUPABASE_URL" != "https://${SUPABASE_PROJECT_REF}.supabase.co" ]; then echo "::error::SUPABASE_URL no coincide con SUPABASE_PROJECT_REF"; exit 1; fi
 
       - uses: actions/checkout@v4
 
@@ -63,5 +70,20 @@ jobs:
       - name: Aplicar migraciones (y seed de la tienda, que no pisa lo ya editado)
         run: supabase db push --include-seed
 
+      # Las claves nuevas (sb_...) no son JWT: las funciones se despliegan sin verify_jwt y validan al usuario ellas mismas.
       - name: Desplegar Edge Functions
-        run: supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF"
+        run: supabase functions deploy --project-ref "$SUPABASE_PROJECT_REF" --no-verify-jwt
+
+      # Los secretos propios no pueden llamarse SUPABASE_*: la clave secreta se guarda como SB_SECRET_KEY.
+      - name: Secretos de las funciones
+        env:
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: |
+          envfile="$RUNNER_TEMP/functions.env"
+          umask 077
+          printf 'SB_SECRET_KEY=%s\n' "$SUPABASE_SERVICE_ROLE_KEY" > "$envfile"
+          supabase secrets set --env-file "$envfile" --project-ref "$SUPABASE_PROJECT_REF"
+          rm -f "$envfile"
+
+      - name: Autenticación solo con correo (sin GitHub; redirección del launcher)
+        run: scripts/auth-config.sh

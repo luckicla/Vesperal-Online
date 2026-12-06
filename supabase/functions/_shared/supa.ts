@@ -4,13 +4,40 @@ import { HttpError } from "./cors.ts";
 
 let admin: SupabaseClient | null = null;
 
-// Cliente con la clave de servicio (salta RLS): solo se usa tras comprobar quién es el usuario y a qué sala pertenece.
+// Clave secreta (sb_secret_...) de las funciones. Los secretos propios no pueden empezar por SUPABASE_,
+// así que el despliegue la guarda como SB_SECRET_KEY. Si no está, se usan las que inyecta Supabase.
+function secretKey(): string | undefined {
+  const own = Deno.env.get("SB_SECRET_KEY");
+  if (own) return own;
+  try {
+    const dict = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
+    const first = dict.default ?? Object.values(dict)[0];
+    if (typeof first === "string" && first) return first;
+  } catch (_e) { /* sin diccionario de claves */ }
+  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+}
+
+// Cliente con la clave secreta (salta RLS): solo se usa tras comprobar quién es el usuario y a qué sala pertenece.
+// Las claves nuevas (sb_...) no son JWT: van solo en la cabecera `apikey`. supabase-js también las pone en
+// `Authorization: Bearer`, así que esa cabecera se quita cuando lleva la propia clave; las peticiones con el
+// token de un usuario (auth.getUser(token)) no se tocan.
 export function adminClient(): SupabaseClient {
   if (admin) return admin;
   const url = Deno.env.get("SUPABASE_URL");
-  const key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (!url || !key) throw new Error("faltan SUPABASE_URL o SUPABASE_SERVICE_ROLE_KEY");
-  admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+  const key = secretKey();
+  if (!url || !key) throw new Error("faltan SUPABASE_URL o la clave secreta (SB_SECRET_KEY)");
+  const plainFetch: typeof fetch = (input, init) => {
+    if (key.startsWith("sb_")) {
+      const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      if (headers.get("Authorization") === `Bearer ${key}`) headers.delete("Authorization");
+      return fetch(input, { ...init, headers });
+    }
+    return fetch(input, init);
+  };
+  admin = createClient(url, key, {
+    auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: plainFetch },
+  });
   return admin;
 }
 
@@ -26,12 +53,14 @@ function jwtExp(token: string): number {
   }
 }
 
-// Devuelve el id del usuario del token «Authorization: Bearer ...». Se valida contra Supabase Auth
+// Devuelve el id del usuario del token «Authorization: Bearer <access_token>». La puerta de enlace no lo comprueba
+// (verify_jwt = false, porque no admite las claves nuevas): se valida aquí contra Supabase Auth
 // (y se recuerda 60 s para no consultar en cada sondeo de 1 s).
 export async function authUser(req: Request): Promise<string> {
   const header = req.headers.get("Authorization") ?? "";
   const token = header.replace(/^Bearer\s+/i, "").trim();
-  if (!token) throw new HttpError(401, "not_authenticated");
+  // Solo vale el access_token de un usuario (JWT); las claves sb_... no son sesiones.
+  if (!token || token.startsWith("sb_")) throw new HttpError(401, "not_authenticated");
   const now = Date.now();
   const hit = cache.get(token);
   if (hit && hit.until > now) return hit.id;

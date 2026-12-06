@@ -1,0 +1,30 @@
+name: Smoke
+
+# Prueba de punta a punta contra el proyecto real: usuarios de prueba (se borran al final), sesión con la clave
+# publishable, RPC, amistad, presencia, sala de duelo y partida con la Edge Function `match`. Solo se lanza a mano.
+# Secretos: SUPABASE_URL, SUPABASE_ANON_KEY (publishable) y SUPABASE_SERVICE_ROLE_KEY (secret, solo para el alta/baja de usuarios de prueba).
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: supabase-smoke
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Prueba real
+        env:
+          SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+          SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+          SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
+        run: node scripts/smoke.mjs

@@ -20,9 +20,9 @@ supabase/
 
 ## Desplegar
 
-1. Crear el proyecto en Supabase y, en el repo, añadir los secretos `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF` y `SUPABASE_DB_PASSWORD` (opcional `VESPERAL_REPO_TOKEN` si luckicla/Vesperal es privado).
-2. Push a `main` que toque `supabase/**` (o `workflow_dispatch`): el workflow clona luckicla/Vesperal, ejecuta `scripts/sync-lua.sh`, prueba el motor Lua, aplica las migraciones con `supabase db push --include-seed` y despliega las funciones.
-3. En el panel: activar GitHub como proveedor de Auth si se quiere (launcher) y, si se desea, `pg_cron` (Database > Extensions): las migraciones programan solas `maintenance()` cada 5 minutos y la rotación de la tienda a las 00:05 UTC cuando existe. Sin `pg_cron`, `get_shop()` crea la rotación del día al vuelo y `select public.maintenance()` se puede lanzar a mano o desde otra tarea.
+1. Crear el proyecto en Supabase y, en el repo, añadir los secretos `SUPABASE_URL`, `SUPABASE_ANON_KEY` (publishable), `SUPABASE_SERVICE_ROLE_KEY` (secret, `sb_secret_...`), `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF` y `SUPABASE_DB_PASSWORD` (opcional `VESPERAL_REPO_TOKEN` si luckicla/Vesperal es privado).
+2. Push a `main` que toque `supabase/**` (o `workflow_dispatch`): el workflow clona luckicla/Vesperal, ejecuta `scripts/sync-lua.sh`, prueba el motor Lua, aplica las migraciones con `supabase db push --include-seed`, despliega las funciones con `--no-verify-jwt`, guarda la clave secreta como secreto `SB_SECRET_KEY` y deja Auth solo con correo (`scripts/auth-config.sh`: redirección `http://localhost:51735/callback`, GitHub desactivado).
+3. Prueba real: lanzar a mano el workflow `Smoke` (`scripts/smoke.mjs`). En el panel, si se desea, `pg_cron` (Database > Extensions): las migraciones programan solas `maintenance()` cada 5 minutos y la rotación de la tienda a las 00:05 UTC cuando existe. Sin `pg_cron`, `get_shop()` crea la rotación del día al vuelo y `select public.maintenance()` se puede lanzar a mano o desde otra tarea.
 
 En local: `scripts/sync-lua.sh <checkout de luckicla/Vesperal>`, `supabase start`, `supabase db reset` (aplica migraciones y seed) y `supabase functions serve`.
 
@@ -105,7 +105,7 @@ Lo que pasa de tope se recorta (`clamped: true`), no se rechaza. Solo cartas del
 
 ## Edge Functions
 
-Con el token del usuario (`Authorization: Bearer`). Formatos en ONLINE.md §8.
+Con el token del usuario (`Authorization: Bearer <access_token>`) y la clave publishable en `apikey`. Se despliegan con `verify_jwt = false` (las claves nuevas no son JWT): la propia función valida al usuario (`authUser`) y usa la clave secreta (`SB_SECRET_KEY`) solo por dentro. Formatos en ONLINE.md §8.
 
 **`match`**: `poll` y `act` (ver ONLINE.md). Se valida el token, la pertenencia a la sala y la versión (`version_mismatch` 409 devuelve la vista actual para resincronizar). La primera llamada crea el estado inicial (azar del servidor decide quién empieza). Cada turno tiene plazo (`turn_seconds`, +20 s el primer turno); si vence, el siguiente `poll`/`act` de cualquiera de los dos lo procesa: el jugador pierde el turno (con la penalización de baza sin usar del juego) y a los **3 plazos seguidos pierde el duelo**. `best_of` 1/3/5: series en la misma partida, empieza el otro cada duelo. `ranked` es el mismo motor. Partidas abandonadas se cierran a los 15 min del plazo (`maintenance`, devuelve el bote).
 La vista nunca lleva la mano, el mazo ni la mano de póker del rival. Los eventos `draw` y `hand_swap` se guardan dos veces (completo para el dueño, sin `inst` para el rival).

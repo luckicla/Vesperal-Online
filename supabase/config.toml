@@ -27,7 +27,7 @@ file_size_limit = "1MiB"
 [auth]
 enabled = true
 site_url = "http://127.0.0.1:3000"
-additional_redirect_urls = ["http://127.0.0.1:3000"]
+additional_redirect_urls = ["http://127.0.0.1:3000", "http://localhost:51735/callback"]
 jwt_expiry = 3600
 enable_refresh_token_rotation = true
 refresh_token_reuse_interval = 10
@@ -40,21 +40,18 @@ double_confirm_changes = true
 enable_confirmations = false
 max_frequency = "1m0s"
 
-# Inicio de sesión con GitHub (launcher). Se activa en el panel del proyecto; en local queda apagado.
-[auth.external.github]
-enabled = false
-client_id = "env(SUPABASE_AUTH_EXTERNAL_GITHUB_CLIENT_ID)"
-secret = "env(SUPABASE_AUTH_EXTERNAL_GITHUB_SECRET)"
+# Solo correo (contraseña, registro y enlace mágico). Sin GitHub ni ningún otro OAuth.
 
 [edge_runtime]
 enabled = true
 policy = "per_worker"
 
-# Las dos funciones exigen un usuario con sesión (el JWT lo valida la puerta de enlace y, además, la propia función).
+# Las claves nuevas (sb_publishable_ / sb_secret_) no son JWT y la puerta de enlace no las acepta con verify_jwt = true:
+# se desactiva y cada función valida al usuario con su access_token (authUser en _shared/supa.ts).
 [functions.match]
 enabled = true
-verify_jwt = true
+verify_jwt = false
 
 [functions.tournament]
 enabled = true
-verify_jwt = true
+verify_jwt = false
