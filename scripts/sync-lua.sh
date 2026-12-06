@@ -47,6 +47,8 @@ mods = {
     "data.coop": "game/data/coop.lua",
     "coop_headless": "coop_headless.lua",
 }
+# FFA (todos contra todos): reglas del juego y adaptador del servidor
+mods.update({"logic.ffa": "game/logic/ffa.lua", "ffa_headless": "ffa_headless.lua"})
 out = ["// GENERADO por scripts/sync-lua.sh. No editar ni subir al repositorio.",
        "export const LUA_SOURCE_COMMIT = %s;" % json.dumps(commit),
        "export const LUA_MODULES: Record<string, string> = {"]

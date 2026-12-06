@@ -3,6 +3,7 @@ import { HttpError } from "./cors.ts";
 import { duelHandler } from "./duel.ts";
 import { coopHandler } from "./coop.ts";
 import { relayHandler } from "./relay.ts";
+import { ffaHandler } from "./ffa.ts";
 import type { ModeHandler } from "./types.ts";
 
 // Modos pendientes: la interfaz está lista; falta el motor de cada uno.
@@ -25,8 +26,9 @@ export function handlerFor(mode: string): ModeHandler {
     case "relay":
       return relayHandler;
     // TODO(ffa): todos contra todos (3-8) con carriles compartidos.
+      return notImplemented("relay");
     case "ffa":
-      return notImplemented("ffa");
+      return ffaHandler;
     default:
       throw new HttpError(400, "invalid_mode", { mode });
   }
