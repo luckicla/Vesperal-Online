@@ -130,10 +130,11 @@ async function playDuelTurns(m, pair, turns, label) {
     const r = await m.act(u, a);
     acts++;
     if (r.status !== 200) {
+      // la vista podía estar un paso por detrás (otro jugador o un plazo movieron el turno): se resincroniza y se sigue
       rejected++;
-      const r2 = await m.act(u, { type: v?.options?.react ? "react_pass" : "end_turn" });
-      if (r2.status !== 200) { check(false, `${label}: acción aceptada`, `${r2.status} ${errOf(r2)}`); return { ends, acts, plays }; }
-      ends++;
+      info(`${label}: rechazada ${errOf(r)} (se resincroniza)`);
+      if (rejected > 4) { check(false, `${label}: demasiadas acciones rechazadas`, `${r.status} ${errOf(r)}`); return { ends, acts, plays }; }
+      for (const p of pair) await m.poll(p, -1);
       continue;
     }
     if (a.type === "play" || a.type === "poker_play") plays++;
