@@ -146,6 +146,9 @@ end
 local function prime(state)
     last, lastPriv = nil, {}
     cur = state
+    -- el motor Lua se comparte con otros modos (coop_headless.lua cambia el entorno de eventos de fight.lua):
+    -- cada llamada vuelve a poner el del duelo
+    if H._env then F.setEnv(H._env) end
     if state and state.f then
         snapDiff(state.f)
         for _, key in ipairs({"p", "e"}) do lastPriv[key] = J.encode(privOf(state.f, key)) end
@@ -184,6 +187,7 @@ local env = {
     end,
 }
 F.setEnv(env)
+H._env = env
 
 -- ---------------------------------------------------------------------------------------------
 -- Crear el duelo

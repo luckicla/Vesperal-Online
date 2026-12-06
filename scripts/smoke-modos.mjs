@@ -143,6 +143,22 @@ async function playDuelTurns(m, pair, turns, label) {
   return { ends, acts, plays };
 }
 
+// Si un modo falla a medias, sus jugadores se quedan «en partida» y el resto de modos no podría crear salas: se cierran
+// con la clave de servicio las salas en juego de ESTOS usuarios de prueba (solo de ellos) y se avisa en el log.
+async function release(list, label) {
+  const ids = list.map((u) => u.id).filter(Boolean);
+  if (!ids.length) return;
+  const mem = await http("GET", `/rest/v1/room_members?user_id=in.(${ids.join(",")})&select=room_id`, { key: SEC });
+  const rooms = [...new Set((mem.data || []).map((x) => x.room_id))];
+  if (!rooms.length) return;
+  const rr = await http("GET", `/rest/v1/rooms?id=in.(${rooms.join(",")})&status=eq.playing&select=id`, { key: SEC });
+  const playing = (rr.data || []).map((x) => x.id);
+  if (!playing.length) return;
+  await admin("PATCH", `/rest/v1/matches?room_id=in.(${playing.join(",")})&finished=eq.false`, { finished: true });
+  await admin("PATCH", `/rest/v1/rooms?id=in.(${playing.join(",")})`, { status: "finished" });
+  info(`${label}: se cierran ${playing.length} sala(s) en juego que dejó el modo (solo usuarios de prueba)`);
+}
+
 async function roomWith(host, guests, mode, rules, bet, max, teams) {
   let r = await rpc(host, "room_create", { mode, rules, bet, max_players: max });
   const room = r.data?.room;
@@ -226,8 +242,8 @@ async function ranked() {
     if (q.data?.status === "matched") matchId = q.data.match_id;
   }
   if (!check(!!matchId, "la cola empareja a C y D y crea la partida", matchId)) return;
-  const q2 = await rpc(D, "queue_poll");
-  check(q2.data?.status === "matched" && q2.data?.match_id === matchId, "D ve la misma partida", JSON.stringify(q2.data).slice(0, 120));
+  const q2 = await rpc(D, "my_active_match");
+  check(q2.status === 200 && q2.data?.match_id === matchId, "D tiene la misma partida activa (my_active_match)", JSON.stringify(q2.data).slice(0, 120));
   const m = new Match(matchId, [C, D]);
   r = await m.poll(C, 0);
   check(r.status === 200 && r.data?.context?.room?.mode === "ranked", "poll de la partida ranked", `${r.status} ${errOf(r)}`);
@@ -520,13 +536,18 @@ async function tournament() {
 
 async function main() {
   await setup();
-  if (want("duel")) await duel();
-  if (want("ranked")) await ranked();
-  if (want("coop")) await coop();
-  if (want("ffa")) await ffa();
-  if (want("shop")) await shop();
-  if (want("relay")) { const m = await relay(); if (m) await finishRelay(m); }
-  if (want("tournament")) await tournament();
+  const run = async (k, f) => {
+    if (!want(k)) return;
+    try { await f(); } catch (e) { check(false, `${k}: excepción`, e.message); }
+    await release(users, k);
+  };
+  await run("duel", duel);
+  await run("ranked", ranked);
+  await run("coop", coop);
+  await run("ffa", ffa);
+  await run("shop", shop);
+  await run("relay", async () => { const m = await relay(); if (m) await finishRelay(m); });
+  await run("tournament", tournament);
 }
 
 let fatal = null;

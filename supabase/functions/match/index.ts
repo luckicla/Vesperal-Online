@@ -71,7 +71,11 @@ async function loadAndAdvance(matchId: string): Promise<MatchRow> {
       if (m.state?.init === false) {
         // primera vez: el estado inicial se crea aquí desde los mazos guardados en room_start
         const step = await handler.init(m.state);
-        if (!step.ok || !step.state) throw new Error("no se pudo iniciar la partida: " + step.error + " " + (step.message ?? ""));
+        if (!step.ok || !step.state) {
+          // el motor no pudo crear la partida: se responde con su código (sin datos de nadie) para poder diagnosticarlo
+          console.error("init de partida fallido", m.mode, step.error, step.message);
+          throw new HttpError(500, "init_failed", { reason: step.error ?? null, message: String(step.message ?? "").slice(0, 300) });
+        }
         await commit(m, step, plus(handler.turnSeconds(step.state) + FIRST_TURN_GRACE_S));
         continue;
       }
@@ -151,6 +155,16 @@ async function matchContext(m: MatchRow): Promise<Obj> {
   return { room: { id: r.id, code: r.code, mode: r.mode, rules: r.rules ?? {}, bet: r.bet ?? 0 }, players };
 }
 
+// Vista del jugador; si el motor falla se responde view_failed con el mensaje del motor (sin estado ni datos privados).
+async function safeView(handler: ReturnType<typeof handlerFor>, m: MatchRow, userId: string): Promise<Obj> {
+  try {
+    return await handler.view(m.state, userId);
+  } catch (e) {
+    console.error("vista fallida", m.mode, e);
+    throw new HttpError(500, "view_failed", { message: String((e as Error)?.message ?? e).slice(0, 300) });
+  }
+}
+
 async function opPoll(userId: string, body: Obj): Promise<Obj> {
   const matchId = requireUuid(body.match_id, "invalid_match_id");
   const since = Number.isInteger(body.since) && (body.since as number) >= 0 ? (body.since as number) : 0;
@@ -161,7 +175,7 @@ async function opPoll(userId: string, body: Obj): Promise<Obj> {
   // since = -1: solo resincronizar (sin repetir lo ya pasado)
   const resync = body.since === -1;
   const ev = resync ? { events: [] as Obj[], last: await lastSeq(matchId) } : await eventsFor(matchId, userId, since);
-  const out: Obj = { ok: true, match: meta(m), events: ev.events, last_seq: ev.last, view: await handler.view(m.state, userId) };
+  const out: Obj = { ok: true, match: meta(m), events: ev.events, last_seq: ev.last, view: await safeView(handler, m, userId) };
   if (resync || since === 0) out.context = await matchContext(m);
   return out;
 }

@@ -56,6 +56,7 @@ mods = {
     # cooperativo: lógica del juego (logic/coop.lua usa run.lua y seed.lua) y su adaptador
     "logic.coop": "game/logic/coop.lua",
     "logic.run": "game/logic/run.lua",
+    "logic.mazo": "game/logic/mazo.lua",        # R.new lo pide al crear la expedición (sin él: «no bundled module»)
     "logic.seed": "game/logic/seed.lua",
     "data.coop": "game/data/coop.lua",
     "coop_headless": "coop_headless.lua",
