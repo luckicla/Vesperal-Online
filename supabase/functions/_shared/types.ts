@@ -14,6 +14,7 @@ export interface MatchRow {
   deadline: string | null;
   finished: boolean;
   result?: Obj | null;         // al terminar: quién gana, Elo, premio (lo guarda match_commit)
+  bot?: Obj | null;            // partida contra bot (0027): personaje {user_id, name, username, avatar, rating, level}
 }
 
 // Evento para guardar en match_events (for_user null = todos)
@@ -53,4 +54,6 @@ export interface ModeHandler {
   // Opcional: instante exacto (ms) del próximo plazo, ya con sus márgenes (relevos: la mesa que antes vence o el próximo
   // relevo por reloj). Si existe, match/index.ts lo usa tal cual en vez de «ahora + turnSeconds (+ margen del primer turno)».
   deadlineAt?(state: Obj): number | null;
+  // Opcional: el bot `userId` hace una acción (partidas contra bot de la cola, 0027). Solo el duelo lo tiene.
+  botAct?(state: Obj, userId: string): Promise<StepResult>;
 }

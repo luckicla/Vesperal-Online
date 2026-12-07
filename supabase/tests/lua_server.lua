@@ -9,6 +9,7 @@ for line in io.lines() do
     if fn == "new_match" then H.seed(os.time()); out = H.new_match(a)
     elseif fn == "act" then out = H.act(a, b:match("^(.-)\x01"), b:match("\x01(.*)$"))
     elseif fn == "timeout" then out = H.timeout(a)
-    elseif fn == "view" then out = H.view(a, b) end
+    elseif fn == "view" then out = H.view(a, b)
+    elseif fn == "bot_act" then out = H.bot_act(a, b) end
     io.write(out, "\n"); io.flush()
 end

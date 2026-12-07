@@ -51,7 +51,7 @@ function engine(): Promise<LuaEngine> {
 let chain: Promise<unknown> = Promise.resolve();
 
 // Llama a H.<fn>(...args) con argumentos de texto y devuelve el texto (JSON) que responde.
-export function callLua(fn: "new_match" | "act" | "timeout" | "view", ...args: string[]): Promise<string> {
+export function callLua(fn: "new_match" | "act" | "timeout" | "view" | "bot_act", ...args: string[]): Promise<string> {
   const run = async (): Promise<string> => {
     const lua = await engine();
     args.forEach((a, i) => lua.global.set(`__a${i}`, a));

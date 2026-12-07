@@ -61,6 +61,7 @@ jobs:
           sudo apt-get update -qq && sudo apt-get install -y -qq lua5.4
           lua5.4 scripts/test-headless.lua "$RUNNER_TEMP/Vesperal/game" 8
           lua5.4 scripts/test-bundle.lua      # duelo, cooperativo y FFA solo con los módulos del bundle (como en la función)
+          lua5.4 scripts/test-bots.lua "$RUNNER_TEMP/Vesperal/game" 4   # bot de la cola (0027): juega partidas completas
 
       - uses: supabase/setup-cli@v1
         with:

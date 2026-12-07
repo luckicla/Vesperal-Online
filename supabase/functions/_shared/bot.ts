@@ -1,0 +1,69 @@
+// Bot de la cola (migración 0027): cuándo juega y cómo se presenta.
+//   * matches.bot = personaje {user_id, name, username, avatar, rating, level, wins, losses} (lo crea _queue_match_bot).
+//   * Sus turnos los juega `match/index.ts` al atender las consultas del jugador (no hay tareas programadas): cuando el
+//     turno pasa al bot se guarda en el estado `bot_at` (hora a partir de la cual puede hacer su siguiente acción) y cada
+//     consulta posterior hace como mucho UNA acción del bot si ya llegó esa hora. Así el rival «piensa» un poco antes de
+//     cada carta y el cliente anima cada jugada por separado, como con una persona.
+// deno-lint-ignore-file no-explicit-any
+import type { MatchRow, Obj, StepResult } from "./types.ts";
+
+// Retardos en milisegundos [mínimo, máximo] (al azar en ese intervalo).
+export const BOT_DELAYS: Record<string, [number, number]> = {
+  first: [5500, 8000],    // primer turno de la partida (el cliente aún está cargando la mesa)
+  start: [2600, 4800],    // empieza su turno
+  step: [1100, 2600],     // entre una acción y la siguiente dentro de su turno
+  react: [1500, 3200],    // ventana de instantáneos en el turno del jugador
+};
+export type BotDelayKind = keyof typeof BOT_DELAYS;
+
+export function botDelayMs(kind: BotDelayKind, rnd: () => number = Math.random): number {
+  const [lo, hi] = BOT_DELAYS[kind] ?? BOT_DELAYS.step;
+  return Math.round(lo + (hi - lo) * rnd());
+}
+
+export function botUser(m: Pick<MatchRow, "bot">): string | null {
+  const id = m.bot && typeof m.bot === "object" ? (m.bot as Obj).user_id : null;
+  return typeof id === "string" && id.length > 0 ? id : null;
+}
+
+// ¿Le toca al bot de esta partida?
+export function isBotTurn(m: MatchRow): boolean {
+  const bot = botUser(m);
+  return !!bot && !m.finished && m.state?.init !== false && m.turn_user === bot;
+}
+
+// ¿Puede el bot hacer ya su siguiente acción?
+export function botDue(m: MatchRow, now: number = Date.now()): boolean {
+  if (!isBotTurn(m)) return false;
+  const at = Date.parse(String(m.state?.bot_at ?? ""));
+  return !Number.isFinite(at) || at <= now;
+}
+
+// Antes de guardar un paso: si el turno queda en manos del bot, se apunta cuándo puede actuar (en el propio estado).
+export function scheduleBot(m: MatchRow, step: StepResult, now: number = Date.now(), rnd: () => number = Math.random): void {
+  const bot = botUser(m);
+  if (!bot || !step.state || step.finished || step.turnUser !== bot) return;
+  let kind: BotDelayKind = "step";
+  if (m.state?.init === false) kind = "first";
+  else if (step.state.react && step.newTurn) kind = "react";
+  else if (step.newTurn || (m.state?.react && !step.state.react)) kind = "start";
+  step.state.bot_at = new Date(now + botDelayMs(kind, rnd)).toISOString();
+}
+
+// Ficha del contexto de la partida para el bot: el personaje en lugar de la cuenta interna (el cliente lo pinta como a
+// cualquier rival: nombre, retrato del juego en `avatar_art`, puntuación y liga).
+export function botContextPlayer(base: Obj, persona: Obj, leagueOf: (rating: number) => string): Obj {
+  const rating = Number(persona.rating ?? base.rating ?? 1000);
+  return {
+    ...base,
+    username: persona.username ?? base.username ?? null,
+    display_name: persona.name ?? base.display_name ?? null,
+    avatar_path: null,
+    avatar_art: typeof persona.avatar === "string" ? persona.avatar : null,
+    frame_item: null, title_item: null, emblem_item: null, card_back_item: null, background_item: null,
+    rating,
+    wins: Number(persona.wins ?? 0),
+    losses: Number(persona.losses ?? 0),
+    league: leagueOf(rating),
+  };
+}
