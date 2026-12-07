@@ -61,7 +61,7 @@ local function seed()
     -- sobres (K.packs): las probabilidades se guardan tal cual y buy_pack las aplica
     for _, p in ipairs(K.packs) do
         local d = {name = p.name, text = p.text, count = p.count, odds = p.odds, guarantee = p.guarantee,
-                   special = p.special, foil = p.foil, full = p.full, set = p.set, suit = p.suit}
+                   special = p.special, foil = p.foil, full = p.full, set = p.set, suit = p.suit, all_foil = p.allFoil}
         if p.types then
             local list = {}
             for t in pairs(p.types) do list[#list + 1] = t end

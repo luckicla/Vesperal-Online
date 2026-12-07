@@ -574,5 +574,38 @@ q -c "update server_config set value = 'true' where key = 'debug_gold_everyone'"
 q -c "update wallets set gold = 50 where user_id = '$DU'" >/dev/null
 ok "debug: para todos (0031)"     "999999" "$(as $DU "select debug_refill_gold()->>'gold';")"
 
+# --- 0032: El Bazar. Todos los sobres del cliente (game/data/content.lua K.packs) y las barajas de póker se compran, con el id y el precio del cliente
+q -c "update wallets set gold = 999999 where user_id = '$B'" >/dev/null
+ok "0032: 7 sobres en el catálogo"  "7" "$(srv "select count(*) from shop_items where kind = 'pack'")"
+ok "0032: sobre de foils"           "true|1" "$(srv "select (data->>'all_foil') || '|' || (data->>'foil') from shop_items where id = 'pack:foil'")"
+for PK in "vela:4" "forja:4" "eclipse:5" "abismo:4" "prisma:4" "foil:3" "arcano:3"; do
+  PID=${PK%%:*}; PN=${PK##*:}
+  PT=$(as $B "select (select (x->>'price_today')::int from jsonb_array_elements(get_shop()->'items') x where x->>'id' = 'pack:$PID');")
+  ok "0032: get_shop trae pack:$PID"  "true" "$([ -n "$PT" ] && [ "$PT" -gt 0 ] && echo true || echo "precio [$PT]")"
+  ok "0032: buy_pack('$PID') cartas"  "$PN" "$(as $B "select jsonb_array_length(buy_pack('$PID')->'cards');")"
+  ok "0032: buy_pack('pack:$PID') cobra el precio de hoy" "$PT" "$(as $B "select buy_pack('pack:$PID')->>'price';")"
+  ok "0032: open_pack_online('pack:$PID', $PT)" "$PN" "$(as $B "select jsonb_array_length(open_pack_online('pack:$PID', $PT)->'cards');")"
+  ok "0032: open_pack_online('pack:$PID') con otro precio" "price_changed" "$(as $B "select open_pack_online('pack:$PID', $PT + 1);")"
+done
+ok "0032: foils: todas las cartas son foil" "t" "$(as $B "select bool_and((c->>'foil')::boolean) from jsonb_array_elements(buy_pack('foil')->'cards') c;")"
+ok "0032: abismo: solo cartas de la colección" "0" "$(as $B "select count(*) from jsonb_array_elements(buy_pack('abismo')->'cards') c join card_catalog k on k.id = c->>'id' where coalesce(k.set_id, '') <> 'abismo';")"
+ok "0032: forja: solo artefactos y equipos" "0" "$(as $B "select count(*) from jsonb_array_elements(buy_pack('forja')->'cards') c join card_catalog k on k.id = c->>'id' where k.type not in ('artifact', 'equip');")"
+ok "0032: arcano: todo rareza 4" "3" "$(as $B "select count(*) from jsonb_array_elements(buy_pack('arcano')->'cards') c where (c->>'rarity') = '4';")"
+ok "0032: foil en cartas no destacadas (vela)" "t" "$(as $B "do \$\$ begin for i in 1..250 loop perform buy_pack('vela'); end loop; end \$\$; select exists (select 1 from collections k join card_catalog c on c.id = k.card_id where k.user_id = '$B' and k.foils > 0 and not c.is_foil);")"
+ok "0032: pack inactivo"            "not_available" "$(srv "update shop_items set data = data || '{\"active\": false}' where id = 'pack:foil'" >/dev/null; as $B "select buy_pack('foil');")"
+srv "update shop_items set data = data - 'active' where id = 'pack:foil'" >/dev/null
+ok "0032: pack inactivo vuelve"     "3" "$(as $B "select jsonb_array_length(buy_pack('foil')->'cards');")"
+# barajas del Bazar (K.decks de pago y poker.lua P.decks de pago): ids y precios del cliente, con descuento si hoy hay oferta
+for IT in deck:ember:150 deck:tide:150 deck:thorn:150 deck:eclipse:250 poker_deck:dorada:150 poker_deck:bufon:180 poker_deck:cristal:200 poker_deck:hierro:160 poker_deck:sangre:240 poker_deck:arcanos:260; do
+  IID=${IT%:*}; IP=${IT##*:}
+  ok "0032: precio base de $IID" "$IP" "$(srv "select price from shop_items where id = '$IID'")"
+  IPT=$(as $B "select (select (x->>'price_today')::int from jsonb_array_elements(get_shop()->'items') x where x->>'id' = '$IID');")
+  ok "0032: compra $IID al precio de hoy" "$IPT" "$(as $B "select buy_item('$IID')->>'price';")"
+  ok "0032: $IID ya comprada"  "already_owned" "$(as $B "select buy_item('$IID');")"
+done
+ok "0032: clásica no se vende"  "item_not_found" "$(as $B "select buy_item('poker_deck:clasica');")"
+ok "0032: la migración se puede repetir" "7" "$(q -f supabase/migrations/0032_bazar_compra.sql >/dev/null 2>&1; srv "select count(*) from shop_items where kind = 'pack'")"
+ok "0032: sin seed, la migración da de alta los sobres" "7" "$(srv "delete from shop_items where kind = 'pack'" >/dev/null; q -f supabase/migrations/0032_bazar_compra.sql >/dev/null 2>&1; srv "select count(*) from shop_items where kind = 'pack'")"
+
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 [ $FAIL -eq 0 ]
