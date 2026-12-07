@@ -50,6 +50,12 @@ export const duelHandler: ModeHandler = {
     return toStep(raw, state);
   },
 
+  // el bot de la cola (0027) hace una acción con las reglas del juego (headless.lua: H.bot_act)
+  async botAct(state: Obj, userId: string): Promise<StepResult> {
+    const raw = JSON.parse(await callLua("bot_act", JSON.stringify(state), userId));
+    return toStep(raw, state);
+  },
+
   async timeout(state: Obj): Promise<StepResult> {
     const raw = JSON.parse(await callLua("timeout", JSON.stringify(state)));
     return toStep(raw, state);

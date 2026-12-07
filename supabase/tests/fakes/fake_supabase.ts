@@ -54,9 +54,19 @@ class Query {
   insert(rows: Row | Row[]) { this.mode = "insert"; this.patch = rows as any; return this; }
   eq(col: string, val: unknown) { this.filters.push((r) => String(path(r, col)) === String(val)); return this; }
   in(col: string, vals: unknown[]) { const s = new Set(vals.map(String)); this.filters.push((r) => s.has(String(path(r, col)))); return this; }
+  gt(col: string, val: number) { this.filters.push((r) => Number(path(r, col)) > Number(val)); return this; }
+  // or("a.is.null,a.eq.X"): solo las formas `col.is.null` y `col.eq.valor` (las que usa la función `match`)
+  or(expr: string) {
+    const parts = expr.split(",").map((x) => x.trim().match(/^([a-z_0-9]+)\.(is|eq)\.(.*)$/i)).filter(Boolean) as RegExpMatchArray[];
+    this.filters.push((r) => parts.some((m) => (m[2] === "is" && m[3] === "null") ? (r[m[1]] === null || r[m[1]] === undefined)
+                                                                               : String(r[m[1]]) === m[3]));
+    return this;
+  }
   maybeSingle() { this.single = true; return this; }
-  limit() { return this; }
-  order() { return this; }
+  limit(n?: number) { if (typeof n === "number") this.max = n; return this; }
+  order(col?: string, opts?: { ascending?: boolean }) { if (col) this.sorts.push({ col, asc: opts?.ascending !== false }); return this; }
+  private max: number | null = null;
+  private sorts: { col: string; asc: boolean }[] = [];
   private run(): { data: any; error: { message: string } | null } {
     const rows = (DB.tables[this.table] ??= []);
     if (this.mode === "insert") {
@@ -64,7 +74,17 @@ class Query {
       for (const r of list) rows.push(structuredClone(r));
       return { data: null, error: null };
     }
-    const hit = rows.filter((r) => this.filters.every((f) => f(r)));
+    let hit = rows.filter((r) => this.filters.every((f) => f(r)));
+    if (this.mode === "select") {
+      for (const o of [...this.sorts].reverse()) {
+        hit = [...hit].sort((x, y) => {
+          const a = path(x, o.col), b = path(y, o.col);
+          const c = a === b ? 0 : (a === null ? 1 : b === null ? -1 : (a < b ? -1 : 1));
+          return o.asc ? c : -c;
+        });
+      }
+      if (this.max !== null) hit = hit.slice(0, this.max);
+    }
     if (this.mode === "update") {
       for (const r of hit) Object.assign(r, structuredClone(this.patch));
     }

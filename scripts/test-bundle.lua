@@ -92,3 +92,23 @@ for _ = 1, 5 do
     s = r.state
 end
 print("todos contra todos con el bundle: OK")
+
+-- bot de la cola (0027) con el bundle: baraja elegida por el motor y turnos jugados con H.bot_act
+H.seed(11)
+r = JB.decode(H.new_match(JB.encode({specs = {spec(1, "starter"), {user_id = "bot", seat = 2, team = 2, bot = true, level = 3,
+    deck = "auto", poker = "auto", mazo = {}}}, rules = {best_of = 1, turn_seconds = 60}})))
+assert(r.ok, "duelo con bot: " .. tostring(r.error) .. " " .. tostring(r.message))
+local botActs = 0
+for _ = 1, 300 do
+    if r.finished then break end
+    if r.turn_user == "bot" then
+        r = JB.decode(H.bot_act(JB.encode(r.state), "bot"))
+        assert(r.ok and r.bot_action, "bot_act: " .. tostring(r.error) .. " " .. tostring(r.message))
+        botActs = botActs + 1
+    else
+        r = JB.decode(H.act(JB.encode(r.state), r.turn_user, JB.encode(r.react and {type = "react_pass"} or {type = "end_turn"})))
+        assert(r.ok, "duelo con bot (jugador): " .. tostring(r.error))
+    end
+end
+assert(botActs > 3, "el bot no jugó")
+print("duelo contra el bot con el bundle: OK (" .. botActs .. " acciones del bot" .. (r.finished and ", terminado" or "") .. ")")

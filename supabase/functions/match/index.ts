@@ -13,21 +13,25 @@
 //   {type:"react_pass"}                   no responder en la ventana de instantáneos del turno rival
 // poll con since = -1: solo resincroniza (sin eventos): devuelve last_seq y la vista (para reconectar sin repetir la partida).
 // La primera llamada de cada jugador (since <= 0) añade `context`: sala, normas y los dos jugadores (nombre, foto, puntuación, liga).
+// Partidas contra bot (cola, migración 0027): los turnos del bot se juegan aquí, una acción por consulta cuando ya pasó
+// su retardo (ver _shared/bot.ts); en el contexto el bot sale con su personaje (nombre, `avatar_art`, puntuación).
 // deno-lint-ignore-file no-explicit-any
 import { HttpError, serveJson } from "../_shared/cors.ts";
 import { adminClient, authUser, requireUuid } from "../_shared/supa.ts";
 import { handlerFor } from "../_shared/modes.ts";
+import { botContextPlayer, botDue, botUser, scheduleBot } from "../_shared/bot.ts";
 import type { MatchRow, Obj, StepResult } from "../_shared/types.ts";
 
 const MAX_EVENTS_PER_POLL = 800;
 const FIRST_TURN_GRACE_S = 20;       // margen extra en el primer turno (carga de la pantalla)
 const MAX_TIMEOUT_STEPS = 6;         // plazos vencidos que se procesan de una vez
+const BOT_MIN_LEFT_S = 15;           // margen mínimo que le queda al bot para terminar su turno tras cada acción
 
 const db = () => adminClient();
 
 async function loadMatch(matchId: string): Promise<MatchRow> {
   const { data, error } = await db().from("matches")
-    .select("id, room_id, mode, state, version, turn_user, deadline, finished, result").eq("id", matchId).maybeSingle();
+    .select("id, room_id, mode, state, version, turn_user, deadline, finished, result, bot").eq("id", matchId).maybeSingle();
   if (error) throw new Error(error.message);
   if (!data) throw new HttpError(404, "match_not_found");
   return data as MatchRow;
@@ -43,6 +47,7 @@ class VersionMismatch extends Error {}
 
 // Guarda un paso con control de versión. Cierra la partida (reparto del bote, estadísticas, Elo) si ha terminado.
 async function commit(m: MatchRow, step: StepResult, deadline: Date | null): Promise<void> {
+  scheduleBot(m, step);     // si el turno pasa (o sigue) en manos del bot, cuándo puede actuar
   const { error } = await db().rpc("match_commit", {
     p_match: m.id,
     p_expected: m.version,
@@ -64,7 +69,8 @@ function plus(seconds: number): Date {
 }
 
 // Carga la partida, la inicializa si es la primera vez y procesa los plazos de turno vencidos.
-async function loadAndAdvance(matchId: string): Promise<MatchRow> {
+// Con bot (y `bots` true): si le toca y ya pasó su retardo, hace UNA acción suya.
+async function loadAndAdvance(matchId: string, bots = true): Promise<MatchRow> {
   for (let guard = 0; guard < MAX_TIMEOUT_STEPS + 3; guard++) {
     const m = await loadMatch(matchId);
     const handler = handlerFor(m.mode);
@@ -78,6 +84,21 @@ async function loadAndAdvance(matchId: string): Promise<MatchRow> {
           throw new HttpError(500, "init_failed", { reason: step.error ?? null, message: String(step.message ?? "").slice(0, 300) });
         }
         await commit(m, step, plus(handler.turnSeconds(step.state) + FIRST_TURN_GRACE_S));
+        continue;
+      }
+      // turno del bot: actúa (antes que el plazo: si nadie consultó a tiempo, el bot no pierde el turno por ello;
+      // le quedan al menos BOT_MIN_LEFT_S segundos para acabarlo, y su turno tiene un número acotado de acciones)
+      if (bots && handler.botAct && botDue(m)) {
+        const step = await handler.botAct(m.state, botUser(m)!);
+        if (!step.ok || !step.state) {
+          // no debería pasar (bot_act siempre tiene una salida); si pasa, el plazo del turno lo resolverá
+          console.error("acción del bot fallida", m.mode, step.error, step.message);
+          return m;
+        }
+        const keep = m.deadline ? new Date(m.deadline) : plus(handler.turnSeconds(step.state));
+        const floor = plus(BOT_MIN_LEFT_S);
+        await commit(m, step, step.finished ? null
+          : (step.newTurn ? plus(handler.turnSeconds(step.state)) : (keep.getTime() < floor.getTime() ? floor : keep)));
         continue;
       }
       if (!m.finished && m.deadline && Date.parse(m.deadline) < Date.now()) {
@@ -143,14 +164,17 @@ async function matchContext(m: MatchRow): Promise<Obj> {
     db().from("stats_online").select("user_id, rating, wins, losses").in("user_id", ids),
   ]);
   const leagues = (Array.isArray(cfg.data?.value) ? cfg.data!.value : []) as Obj[];
+  const bot = botUser(m);
   const players = ((members.data ?? []) as Obj[]).map((mem) => {
     const p = ((profiles.data ?? []) as Obj[]).find((x) => x.id === mem.user_id) ?? {};
     const st = ((stats.data ?? []) as Obj[]).find((x) => x.user_id === mem.user_id) ?? {};
     const rating = Number(st.rating ?? 1000);
-    return { user_id: mem.user_id, seat: mem.seat, team: mem.team, username: p.username ?? null, display_name: p.display_name ?? null,
+    const base: Obj = { user_id: mem.user_id, seat: mem.seat, team: mem.team, username: p.username ?? null, display_name: p.display_name ?? null,
              avatar_path: p.avatar_path ?? null, frame_item: p.frame_item ?? null, title_item: p.title_item ?? null,
              emblem_item: p.emblem_item ?? null, card_back_item: p.card_back_item ?? null, background_item: p.background_item ?? null,
              rating, wins: st.wins ?? 0, losses: st.losses ?? 0, league: leagueOf(rating, leagues) };
+    // el bot se presenta con el personaje de esta partida, no con su cuenta interna
+    return bot && mem.user_id === bot ? botContextPlayer(base, m.bot as Obj, (r) => leagueOf(r, leagues)) : base;
   });
   const r = (room.data ?? {}) as Obj;
   return { room: { id: r.id, code: r.code, mode: r.mode, rules: r.rules ?? {}, bet: r.bet ?? 0 }, players };
@@ -189,7 +213,8 @@ async function opAct(userId: string, body: Obj): Promise<Obj> {
   if (action === null || typeof action !== "object" || Array.isArray(action)) throw new HttpError(400, "invalid_action");
   const first = await loadMatch(matchId);
   await requireMember(first.room_id, userId);
-  const m = await loadAndAdvance(matchId);
+  // (sin acción del bot aquí: la del jugador, p. ej. rendirse en el turno del bot, no debe chocar con la versión)
+  const m = await loadAndAdvance(matchId, false);
   const handler = handlerFor(m.mode);
   const resync = async (error: string, status: number, message?: string) => {
     const ev = await eventsFor(matchId, userId, Number.isInteger(body.since) ? (body.since as number) : 0);

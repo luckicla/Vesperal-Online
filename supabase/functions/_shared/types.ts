@@ -14,6 +14,7 @@ export interface MatchRow {
   deadline: string | null;
   finished: boolean;
   result?: Obj | null;         // al terminar: quién gana, Elo, premio (lo guarda match_commit)
+  bot?: Obj | null;            // partida contra bot (0027): personaje {user_id, name, username, avatar, rating, level}
 }
 
 // Evento para guardar en match_events (for_user null = todos)
@@ -50,4 +51,6 @@ export interface ModeHandler {
   view(state: Obj, userId: string): Promise<Obj>;
   // Segundos por turno (de las normas) para calcular el plazo.
   turnSeconds(state: Obj): number;
+  // Opcional: el bot `userId` hace una acción (partidas contra bot de la cola, 0027). Solo el duelo lo tiene.
+  botAct?(state: Obj, userId: string): Promise<StepResult>;
 }

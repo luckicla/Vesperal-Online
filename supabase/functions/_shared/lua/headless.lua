@@ -202,6 +202,12 @@ local function buildSide(spec)
     for _, id in ipairs(spec.mazo or {}) do
         if C.byId[id] and not C.byId[id].token then cards[#cards + 1] = {id = id, up = false} end
     end
+    -- bot sin mazo: el mazo propio de su baraja (las listas cuidadas de data/content.lua)
+    if #cards == 0 and spec.bot then
+        for _, id in ipairs(hero.cards or {}) do
+            if C.byId[id] and not C.byId[id].token then cards[#cards + 1] = {id = id, up = false} end
+        end
+    end
     if #cards == 0 then error("mazo vacío") end
     local pdeck = P.deckById[spec.poker or "clasica"] or P.deckById.clasica
     local poker = pdeck.build()
@@ -533,6 +539,135 @@ local function pack(state, extra)
 end
 
 -- ---------------------------------------------------------------------------------------------
+-- Bot (rival automático de la cola, migración 0027): elige su baraja y juega sus turnos con las reglas del juego
+-- ---------------------------------------------------------------------------------------------
+-- Nivel 1 (menos de 1100 puntos): Mesa lunar, juega con mucho ruido, no cambia cartas de póker y hace pocas jugadas.
+-- Nivel 2 (1100-1399): cualquiera de las cuatro barajas básicas, algo de ruido. Nivel 3: también Velo del eclipse y
+-- barajas de póker especiales, casi sin ruido (como F.ai del juego normal).
+local BOT_DECKS = {{"starter"}, {"starter", "ember", "tide", "thorn"}, {"starter", "ember", "tide", "thorn", "eclipse"}}
+local BOT_NOISE = {2.2, .8, .2}
+local BOT_PLAYS = {3, 6, 8}          -- cartas por turno, como mucho
+local BOT_REACT = {2.6, 1.8, 1.4}    -- valor mínimo para gastar un instantáneo en el turno rival
+
+-- Completa la spec de un bot ({bot = true, level, deck = "auto", poker = "auto", mazo = []}). Sin mazo, buildSide usa el
+-- de su baraja.
+function H.botSpec(sp)
+    local lvl = math.tointeger(tonumber(sp.level) or 2) or 2
+    if lvl < 1 then lvl = 1 elseif lvl > 3 then lvl = 3 end
+    sp.level = lvl
+    if not K.deckById[sp.deck] then
+        local pool = {}
+        for _, id in ipairs(BOT_DECKS[lvl]) do if K.deckById[id] and K.deckById[id].cards then pool[#pool + 1] = id end end
+        sp.deck = pool[math.random(math.max(1, #pool))] or "starter"
+    end
+    if not P.deckById[sp.poker] then
+        sp.poker = "clasica"
+        if lvl >= 3 and math.random() < .5 then
+            local pool = {}
+            for _, d in ipairs(P.decks) do if d.build then pool[#pool + 1] = d.id end end
+            if #pool > 0 then sp.poker = pool[math.random(#pool)] end
+        end
+    end
+    if type(sp.mazo) ~= "table" then sp.mazo = {} end
+    return sp
+end
+
+-- Elige la siguiente acción del bot (lado `key`) en una copia del estado. Apunta en state.botmem lo que lleva hecho
+-- este turno (cambios de póker y jugadas) para no repetirse ni alargar el turno sin fin.
+local function botChoose(state, key)
+    local f = state.f
+    local side = f[key]
+    local lvl = tonumber(state.specs[key] and state.specs[key].level) or 2
+    lvl = (lvl >= 3 and 3) or (lvl <= 1 and 1) or 2
+    local noise = BOT_NOISE[lvl]
+    local tid = tostring(state.series.game) .. ":" .. tostring(f.round) .. ":" .. tostring(f.active) .. ":" .. (state.react and "r" or "t")
+    local mem = state.botmem
+    if type(mem) ~= "table" or mem.t ~= tid then
+        mem = {t = tid, swaps = 0, plays = 0}
+        state.botmem = mem
+    end
+    -- la mejor carta jugable (opcionalmente, solo instantáneos) con su valor
+    local function bestCard(instantsOnly)
+        local best, act
+        for i, inst in ipairs(side.hand) do
+            if (not instantsOnly or F.isInstant(inst)) and F.costOf(f, side, inst) <= side.mana then
+                for _, t in ipairs(F.targets(f, side, i)) do
+                    local s = (F.scorePlay(f, side, inst, t) or 0) + math.random() * noise
+                    if not best or s > best then
+                        best = s
+                        act = {type = "play", index = i, uid = inst.uid, target = (not t.none) and copy(t) or nil}
+                    end
+                end
+            end
+        end
+        return act, best
+    end
+    if state.react then
+        local act, best = bestCard(true)
+        if act and best >= BOT_REACT[lvl] and mem.plays < 2 then
+            mem.plays = mem.plays + 1
+            return act
+        end
+        return {type = "react_pass"}
+    end
+    -- póker primero (como F.ai): un cambio si la mano es floja, y la baza
+    local p = side.poker
+    if not p.used and #p.hand > 0 then
+        if lvl >= 2 and mem.swaps < 1 and (p.swapsLeft or 0) > 0 then
+            local res = P.evaluate(p.hand)
+            if res and res.order <= 2 then
+                local swap = P.suggestSwap(p.hand, side.rule and side.rule.suit or nil)
+                if type(swap) == "table" and #swap > 0 then
+                    mem.swaps = mem.swaps + 1
+                    return {type = "poker_swap", idx = swap}
+                end
+            end
+        end
+        return {type = "poker_play"}
+    end
+    if mem.plays < BOT_PLAYS[lvl] then
+        local act, best = bestCard(false)
+        if act and best >= .8 then
+            mem.plays = mem.plays + 1
+            return act
+        end
+    end
+    return {type = "end_turn"}
+end
+
+-- bot_act(state, user_id): el bot `user_id` hace UNA acción (la Edge Function la llama con un retardo entre una y otra).
+-- Responde igual que act, más `bot_action` (lo que hizo). Si la acción elegida no vale, pasa (baza / fin de turno).
+function H.bot_act(stateJson, userId)
+    local okd, scratch = pcall(J.decode, stateJson)
+    if not okd or type(scratch) ~= "table" or not scratch.f then return J.encode({ok = false, error = "bad_state"}) end
+    local key = sideOf(scratch, userId)
+    if not key then return J.encode({ok = false, error = "not_a_player"}) end
+    if scratch.over then return J.encode({ok = false, error = "match_over"}) end
+    if awaited(scratch) ~= key then return J.encode({ok = false, error = "not_your_turn"}) end
+    prime(scratch)
+    events = {}
+    local okc, action = pcall(botChoose, scratch, key)
+    if not okc or type(action) ~= "table" then action = {type = scratch.react and "react_pass" or "end_turn"} end
+    -- la memoria del bot viaja con el estado
+    local state = J.decode(stateJson)
+    state.botmem = scratch.botmem
+    local base = J.encode(state)
+    local out = J.decode(H.act(base, userId, J.encode(action)))
+    if not out.ok then
+        local fallback = {type = scratch.react and "react_pass" or "end_turn"}
+        if action.type == "poker_swap" then fallback = {type = "poker_play"} end
+        action = fallback
+        out = J.decode(H.act(base, userId, J.encode(action)))
+        if not out.ok and action.type ~= "end_turn" and not scratch.react then
+            action = {type = "end_turn"}
+            out = J.decode(H.act(base, userId, J.encode(action)))
+        end
+    end
+    out.bot_action = action
+    return J.encode(out)
+end
+
+-- ---------------------------------------------------------------------------------------------
 -- API pública (texto JSON)
 -- ---------------------------------------------------------------------------------------------
 function H.seed(a)
@@ -547,6 +682,9 @@ function H.new_match(inputJson)
     events = {}
     local specs = input.specs or {}
     if #specs ~= 2 then return J.encode({ok = false, error = "need_two_players"}) end
+    for _, sp in ipairs(specs) do
+        if type(sp) == "table" and sp.bot then H.botSpec(sp) end
+    end
     -- el lado "p" es el primero de los dos; quién empieza el primer duelo es al azar
     local state = {
         v = H.VERSION, mode = "duel", rules = input.rules or {},
