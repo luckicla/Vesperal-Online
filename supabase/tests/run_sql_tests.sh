@@ -606,6 +606,52 @@ done
 ok "0032: clásica no se vende"  "item_not_found" "$(as $B "select buy_item('poker_deck:clasica');")"
 ok "0032: la migración se puede repetir" "7" "$(q -f supabase/migrations/0032_bazar_compra.sql >/dev/null 2>&1; srv "select count(*) from shop_items where kind = 'pack'")"
 ok "0032: sin seed, la migración da de alta los sobres" "7" "$(srv "delete from shop_items where kind = 'pack'" >/dev/null; q -f supabase/migrations/0032_bazar_compra.sql >/dev/null 2>&1; srv "select count(*) from shop_items where kind = 'pack'")"
+# --- perfil público con cosméticos (0035): lo ve todo el mundo, sin datos privados
+q -c "update wallets set gold = 99999 where user_id = '$C'" >/dev/null
+for it in frame:oro_viejo title:recien_llegado nameplate:brasas phrase:buena_baza background:hoguera emblem:llama; do
+  as $C "select buy_item('$it');" >/dev/null
+  as $C "select equip_cosmetic(split_part('$it', ':', 1), '$it');" >/dev/null
+done
+CN=$(srv "select username from profiles where id = '$C'")
+NM=$(srv "select email from auth.users where id = '$N1'")
+q -c "update friendships set status = 'blocked', requested_by = '$B' where a = least('$A'::uuid,'$B'::uuid) and b = greatest('$A'::uuid,'$B'::uuid)" >/dev/null
+ok "pp: equipado propio"          "nameplate:brasas" "$(as $C "select get_public_profile()->'cosmetics'->>'nameplate';")"
+ok "pp: es el propio"             "true" "$(as $C "select get_public_profile()->>'is_self';")"
+ok "pp: marco ajeno (amigo)"      "frame:oro_viejo" "$(as $A "select get_public_profile('$C')->'cosmetics'->>'frame';")"
+ok "pp: nombre del título"        "Recién llegado" "$(as $A "select get_public_profile('$C')->'items'->'title:recien_llegado'->>'name';")"
+ok "pp: frase con nombre"         "¡Buena baza!" "$(as $A "select get_public_profile('$C')->'items'->'phrase:buena_baza'->>'name';")"
+ok "pp: rareza de la placa"       "true" "$(as $A "select ((get_public_profile('$C')->'items'->'nameplate:brasas'->'rarity') is not null)::text;")"
+ok "pp: solo items equipados"     "6" "$(as $A "select count(*) from jsonb_object_keys(get_public_profile('$C')->'items');")"
+ok "pp: por nombre de usuario"    "$C" "$(as $D "select get_public_profile(null, upper('$CN'))->>'id';")"
+ok "pp: por nombre con @"         "$C" "$(as $D "select get_public_profile(null, '@$CN')->>'id';")"
+ok "pp: nombre inexistente"       "not_found" "$(as $D "select get_public_profile(null, 'nadie_aqui');")"
+ok "pp: no amigo ve cosméticos"   "background:hoguera" "$(as $D "select get_public_profile('$C')->'cosmetics'->>'background';")"
+ok "pp: no amigo sin presencia"   "null" "$(as $N1 "select coalesce(get_public_profile('$C')->>'presence', 'null');")"
+as $C "select heartbeat('online', 'menu', null);" >/dev/null
+ok "pp: amigo ve presencia"       "online" "$(as $A "select get_public_profile('$C')->'presence'->>'where';")"
+ok "pp: get_profile sin sala ajena" "offline" "$(as $N1 "select get_profile('$C')->'presence'->>'where';")"
+ok "pp: get_profile con items"    "Recién llegado" "$(as $D "select get_profile('$C')->'items'->'title:recien_llegado'->>'name';")"
+ok "pp: estadísticas públicas"    "true" "$(as $D "select ((get_public_profile('$C')->'stats') ?& array['rating','wins','losses','games','league','rank'])::text;")"
+ok "pp: bloqueado no lo ve"       "not_found" "$(as $A "select get_public_profile('$B');")"
+ok "pp: bloqueado ni por nombre"  "not_found" "$(as $A "select get_public_profile(null, 'bob');")"
+ok "pp: sin sesión (anon) ve"     "nameplate:brasas" "$(anon "select get_public_profile(null, '$CN')->'cosmetics'->>'nameplate';")"
+ok "pp: anon sin presencia"       "none|" "$(anon "select (get_public_profile('$C')->>'friendship') || '|' || coalesce(get_public_profile('$C')->>'presence', '');")"
+ok "pp: anon sin argumentos"      "not_found" "$(anon "select get_public_profile();")"
+# nunca datos privados: solo estas claves, y ni rastro del correo, oro, colección o inventario
+ok "pp: solo claves públicas"     "avatar_path,cosmetics,created_at,display_name,friendship,id,is_bot,is_friend,is_self,items,presence,stats,username" \
+  "$(as $A "select string_agg(k, ',' order by k) from jsonb_object_keys(get_public_profile('$C')) k;")"
+ok "pp: sin correo (N1)"          "false" "$(as $A "select (get_public_profile('$N1')::text ilike '%' || '$NM' || '%' or get_public_profile('$N1')::text ilike '%@%')::text;")"
+ok "pp: sin oro"                  "false" "$(as $A "select (get_public_profile('$C')::text ~ '99999|gold|wallet|collection|owned|settings')::text;")"
+ok "pp: lista pública"            "frame:oro_viejo" "$(as $D "select get_public_profiles(jsonb_build_array('$C'::text, '$N1'::text))->'$C'->'cosmetics'->>'frame';")"
+ok "pp: lista sin bloqueado"      "false" "$(as $A "select (get_public_profiles(jsonb_build_array('$B'::text)) ? '$B')::text;")"
+ok "pp: lista claves"             "avatar_path,cosmetics,display_name,id,stats,username" "$(as $D "select string_agg(k, ',' order by k) from jsonb_object_keys(get_public_profiles(jsonb_build_array('$C'::text))->'$C') k;")"
+ok "pp: lista >50"                "invalid_data" "$(as $A "select get_public_profiles((select jsonb_agg(gen_random_uuid()::text) from generate_series(1, 51)));")"
+ok "pp: búsqueda con cosméticos"  "frame:oro_viejo" "$(as $D "select search_users(left('$CN', 4), 5)->0->'cosmetics'->>'frame';")"
+q -c "insert into stats_online(user_id, rating, wins, losses) values ('$C', 1400, 3, 1) on conflict (user_id) do update set rating = 1400, wins = 3, losses = 1" >/dev/null
+ok "pp: clasificación con cosméticos" "nameplate:brasas" "$(as $D "select (select e->'cosmetics'->>'nameplate' from jsonb_array_elements(leaderboard(100, 0)) e where e->>'id' = '$C');")"
+ok "pp: puesto = clasificación"   "true" "$(as $D "select ((get_public_profile('$C')->'stats'->>'rank')::int = (select (e->>'rank')::int from jsonb_array_elements(leaderboard(100, 0)) e where e->>'id' = '$C'))::text;")"
+ok "pp: no se llaman las privadas" "permission denied" "$(as $A "select _cosmetic_items_json('$C');")"
+ok "pp: anon no lee profiles"     "permission denied" "$(anon "select count(*) from profiles;")"
 
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 [ $FAIL -eq 0 ]
