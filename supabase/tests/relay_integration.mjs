@@ -49,6 +49,7 @@ const code = psql(`select code from rooms where id = '${room}'`);
 for (let i = 1; i < N; i++) { asUser(ids[i], `select room_join('${code}');`); asUser(ids[i], `select room_set_ready('${room}', true);`); }
 const clean = JSON.parse(psql(`select rules from rooms where id = '${room}'`));
 assert.equal(clean.win, WIN); assert.equal(clean.round_turns, 2); assert.equal(clean.rotation, "auto"); assert.equal(clean.rounds, 5);
+assert.equal(clean.rotate_seconds, 25);          // relevo por reloj (0029) por defecto
 const teams = psql(`select team, count(*) from room_members where room_id = '${room}' group by team order by team`);
 assert.equal(teams, `1|${N / 2}\n2|${N / 2}`);
 asUser(ids[0], `select room_start('${room}');`);
@@ -79,9 +80,11 @@ while (true) {
   const s = m.state;
   const cands = s.tables.filter((t) => t.open && !t.done && !afk.has(t.duel.players[t.pub.turn ?? t.pub.active].user_id));
   let out;
-  if (!cands.length) {
+  const clockDue = s.rot_at != null && n % 12 === 0;           // relevo por reloj: cada 12 pasos vence el reloj
+  if (!cands.length || clockDue) {
     // todos esperan al plazo: se fuerza vencido el de la mesa (como un poll tras el plazo) moviendo el reloj del estado
-    for (const t of s.tables) if (t.deadline !== null) t.deadline = Date.now() - 1;
+    if (clockDue) s.rot_at = Date.now() - 1;
+    else for (const t of s.tables) if (t.deadline !== null) t.deadline = Date.now() - 1;
     out = await h.timeout(s); timeouts++;
   } else {
     const t = cands[Math.floor(Math.random() * cands.length)];
@@ -96,7 +99,7 @@ while (true) {
     if (!out.ok) out = await h.act(s, u, pass);
   }
   assert(out.ok, out.error);
-  if (out.state.round !== s.round) rot++;
+  if ((out.state.relevo ?? out.state.round) !== (s.relevo ?? s.round)) rot++;
   commit(m, out, h.turnSeconds(out.state));
 }
 m = load();

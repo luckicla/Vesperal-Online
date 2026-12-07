@@ -38,6 +38,13 @@ ok "nombres de equipo"       "Mareas" "$(q -c "select rules->'team_names'->>1 fr
 ok "rotation inválida"       "invalid_rules" "$(as $A "select room_update_rules('$R', '{\"rotation\":\"zig\"}', 0);")"
 ok "win inválida"            "invalid_rules" "$(as $A "select room_update_rules('$R', '{\"win\":\"zzz\"}', 0);")"
 ok "update_rules conserva"   "last_table|4" "$(as $A "select (room_update_rules('$R', '{\"win\":\"last_table\",\"round_turns\":4}', 0)->'room'->'rules'->>'win') || '|' || (room_state('$R')->'room'->'rules'->>'round_turns');")"
+# relevo por reloj (0029): rotate_seconds, 25 por defecto, 0 = clásico, 15-90
+ok "reloj por defecto 25"    "25" "$(q -c "select rules->>'rotate_seconds' from rooms where id = '$R'")"
+ok "reloj 0 = clásico"       "0" "$(as $A "select room_update_rules('$R', '{\"rotate_seconds\":0}', 0)->'room'->'rules'->>'rotate_seconds';")"
+ok "reloj mínimo 15"         "15" "$(as $A "select room_update_rules('$R', '{\"rotate_seconds\":4}', 0)->'room'->'rules'->>'rotate_seconds';")"
+ok "reloj máximo 90"         "90" "$(as $A "select room_update_rules('$R', '{\"rotate_seconds\":500}', 0)->'room'->'rules'->>'rotate_seconds';")"
+ok "reloj y demás normas"  "30|4|last_table" "$(as $A "select (x->>'rotate_seconds') || '|' || (x->>'round_turns') || '|' || (x->>'win') from (select room_update_rules('$R', '{\"rotate_seconds\":30,\"win\":\"last_table\",\"round_turns\":4}', 0)->'room'->'rules' as x) q;")"
+ok "reloj solo en relevos"   "f" "$(q -c "select public._rules_clean('ffa', '{\"rotate_seconds\":30}', 0) ? 'rotate_seconds'")"
 ok "max_players impar"       "invalid_max_players" "$(as $A "select room_create('relay', '{}', 0, 5);")"
 ok "max_players mínimo"      "invalid_max_players" "$(as $A "select room_create('relay', '{}', 0, 2);")"
 ok "max_players máximo"      "invalid_max_players" "$(as $A "select room_create('relay', '{}', 0, 14);")"

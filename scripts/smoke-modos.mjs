@@ -363,7 +363,7 @@ async function coop() {
 
 async function relay() {
   step("Relevos de 4 (2 contra 2): una rotación completa");
-  const g = await roomWith(A, [B, C, D], "relay", { win: "team_hp", team_hp: 80, rounds: 3, round_turns: 1, turn_seconds: 90 }, 0, 4,
+  const g = await roomWith(A, [B, C, D], "relay", { win: "team_hp", team_hp: 80, rounds: 3, round_turns: 1, turn_seconds: 90, rotate_seconds: 0 }, 0, 4,
     [[A, 1], [B, 2], [C, 1], [D, 2]]);
   if (!g) return;
   const m = new Match(g.matchId, users);
@@ -374,6 +374,8 @@ async function relay() {
   }
   const v0 = m.view[A.id];
   check(v0?.tables?.length === 2 && v0?.round === 1, "dos mesas y ronda 1", `${v0?.tables?.length} ${v0?.round}`);
+  // rotate_seconds = 0: relevo clásico por turnos (el de por reloj lo prueban relay_sim.mjs y relay_integration.mjs)
+  check(v0?.timed === false && v0?.relevo === 1, "relevo clásico (rotate_seconds 0)", `${v0?.timed} ${v0?.relevo}`);
   const seatBefore = Object.fromEntries(users.map((u) => [u.k, m.view[u.id]?.my?.table + ":" + m.view[u.id]?.my?.side]));
   let acts = 0, rotated = false;
   for (let guard = 0; guard < 80 && !rotated; guard++) {

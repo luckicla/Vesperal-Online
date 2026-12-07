@@ -95,7 +95,7 @@ Comunes a todos los modos: `bet` (0 = sin apuesta; se reparte al ganador o al eq
 - `relay`: equipos (mínimo 4 jugadores, en número par), con tantas mesas como parejas de rivales.
   - Tras cada ronda, todos los de un equipo giran a la mesa de la derecha y siguen la partida que dejó su compañero (su mazo, su vida, su mesa y su póker).
   - Con 4 jugadores el giro es fijo y siempre cambias de rival; con más, es aleatorio.
-  - Normas: `win` (`team_hp`/`rounds`/`last_table`), `rounds`, `team_hp`, `team_names`, `round_turns` (turnos por silla y ronda, 1-4, 2 por defecto) y `rotation` (`auto`/`fixed`/`random`). Formatos de la vista y de los eventos: `supabase/README.md`, «Modo `relay`».
+  - Normas: `win` (`team_hp`/`rounds`/`last_table`), `rounds`, `team_hp`, `team_names`, `round_turns` (turnos por silla y ronda, 1-4, 2 por defecto), `rotation` (`auto`/`fixed`/`random`) y `rotate_seconds` (0029: relevo por reloj; cada 25 s por defecto, 15-90, el servidor gira a todos a la vez aunque estén a mitad de turno; 0 = el relevo clásico por turnos). Formatos de la vista y de los eventos: `supabase/README.md`, «Modo `relay`».
 - `ffa`: todos contra todos (3-8 jugadores, carriles compartidos).
   - Normas: `win` (`team_hp`/`rounds`/`last_table`), `rounds`, `team_hp`, `team_names`.
 - `ffa`: todos contra todos (3-8 jugadores). Cada uno tiene su propia mesa de 4 carriles y juega por turnos en un orden al azar que no cambia; en su turno elige A QUIÉN apunta (sus hechizos, su baza y el ataque de sus criaturas van contra ese rival; el carril N se enfrenta al carril N del rival). Se elimina a 0 de vida; gana el último en pie.

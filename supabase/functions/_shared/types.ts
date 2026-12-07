@@ -50,4 +50,7 @@ export interface ModeHandler {
   view(state: Obj, userId: string): Promise<Obj>;
   // Segundos por turno (de las normas) para calcular el plazo.
   turnSeconds(state: Obj): number;
+  // Opcional: instante exacto (ms) del próximo plazo, ya con sus márgenes (relevos: la mesa que antes vence o el próximo
+  // relevo por reloj). Si existe, match/index.ts lo usa tal cual en vez de «ahora + turnSeconds (+ margen del primer turno)».
+  deadlineAt?(state: Obj): number | null;
 }

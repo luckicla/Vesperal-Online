@@ -63,6 +63,14 @@ function plus(seconds: number): Date {
   return new Date(Date.now() + seconds * 1000);
 }
 
+// Próximo plazo de la partida: el exacto del modo si lo da (relevos: el reloj del relevo manda y no puede retrasarse ni
+// un segundo por redondeo), o «ahora + turnSeconds» (+ margen extra del primer turno).
+function nextDeadline(handler: ReturnType<typeof handlerFor>, state: Obj, extraS = 0): Date {
+  const at = handler.deadlineAt ? handler.deadlineAt(state) : null;
+  if (typeof at === "number" && Number.isFinite(at)) return new Date(at);
+  return plus(handler.turnSeconds(state) + extraS);
+}
+
 // Carga la partida, la inicializa si es la primera vez y procesa los plazos de turno vencidos.
 async function loadAndAdvance(matchId: string): Promise<MatchRow> {
   for (let guard = 0; guard < MAX_TIMEOUT_STEPS + 3; guard++) {
@@ -77,13 +85,13 @@ async function loadAndAdvance(matchId: string): Promise<MatchRow> {
           console.error("init de partida fallido", m.mode, step.error, step.message);
           throw new HttpError(500, "init_failed", { reason: step.error ?? null, message: String(step.message ?? "").slice(0, 300) });
         }
-        await commit(m, step, plus(handler.turnSeconds(step.state) + FIRST_TURN_GRACE_S));
+        await commit(m, step, nextDeadline(handler, step.state, FIRST_TURN_GRACE_S));
         continue;
       }
       if (!m.finished && m.deadline && Date.parse(m.deadline) < Date.now()) {
         const step = await handler.timeout(m.state);
         if (!step.ok || !step.state) throw new Error("fallo al agotar el plazo: " + step.error);
-        await commit(m, step, step.finished ? null : plus(handler.turnSeconds(step.state)));
+        await commit(m, step, step.finished ? null : nextDeadline(handler, step.state));
         continue;
       }
     } catch (e) {
@@ -203,8 +211,8 @@ async function opAct(userId: string, body: Obj): Promise<Obj> {
   const step = await handler.act(m.state, userId, action as Obj);
   if (!step.ok || !step.state) return await resync(step.error ?? "invalid_action", 400, step.message);
   // el plazo del turno solo se renueva si cambia el turno (no se puede alargar jugando cartas)
-  const keep = m.deadline ? new Date(m.deadline) : plus(handler.turnSeconds(step.state));
-  const deadline = step.finished ? null : (step.newTurn ? plus(handler.turnSeconds(step.state)) : keep);
+  const keep = m.deadline ? new Date(m.deadline) : nextDeadline(handler, step.state);
+  const deadline = step.finished ? null : (step.newTurn ? nextDeadline(handler, step.state) : keep);
   try {
     await commit(m, step, deadline);
   } catch (e) {

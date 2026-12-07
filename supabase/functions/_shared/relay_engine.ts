@@ -10,6 +10,14 @@
 //    reloj de turno (`turn_seconds`); al cumplir su cupo una mesa espera a las demás. Cuando todas han terminado, los
 //    jugadores ROTAN: cada uno pasa a la silla que dejó un compañero suyo y continúa esa partida (el turno que ya
 //    estaba empezado: su carta robada y su póker repartido incluidos).
+//  * RELEVO POR RELOJ (`rotate_seconds`, por defecto 25 s; 0 = el clásico de arriba): no se espera a nadie. Cada
+//    `rotate_seconds` el SERVIDOR gira a todos a la vez (aunque estés a mitad de turno): la silla conserva su partida tal
+//    cual (turno empezado, ventana de instantáneos y plazo incluidos) y el que llega la continúa. Una acción ya guardada
+//    cuenta; una que llega cuando el reloj ya ha vencido se descarta (`rotating`) y una que se preparó en la mesa anterior
+//    también (`rotated`: el cliente manda `relevo` con cada acción). No hay mesas «hechas»: solo esperan las caídas.
+//    Una RONDA son RELEVOS_POR_RONDA relevos (para puntuar con win = rounds y para el tope `rounds`). Los estados de
+//    partidas empezadas antes de esto no tienen `rot_s` y siguen con el relevo clásico hasta el final.
+//    Inactividad: quien tiene el turno buena parte de un relevo sin hacer nada suma un plazo (como si se le agotara).
 //  * Rotación: el equipo es un anillo ordenado. Con 4 jugadores (2 mesas) el giro es fijo y alterna: una ronda se
 //    mueve el equipo 1 y la siguiente el 2, así SIEMPRE cambias de rival. Con 6 o más (3+ mesas), `rotation` = `auto`
 //    sortea los saltos (distintos para cada equipo y nunca 0, así todos se mueven y nadie repite rival en la misma
@@ -54,6 +62,13 @@ const AFK_AFTER = 2;               // plazos seguidos
 const AFK_TURN_S = 6;
 const MAX_EVENTS_PER_STEP = 4000;
 const REACT_S = 12;                // ventana de instantáneos del rival (headless.lua, REACT_SECONDS)
+// relevo por reloj
+export const ROT_DEFAULT_S = 25;   // si la sala no dice nada (partidas nuevas)
+export const ROT_MIN_S = 15;
+export const ROT_MAX_S = 90;
+export const ROT_ANIM_S = 2;       // lo que dura la animación del giro: el reloj del siguiente relevo empieza después
+export const RELEVOS_POR_RONDA = 3;
+const IDLE_SHARE = 0.6;            // parte del relevo con el turno sin actuar que cuenta como plazo agotado
 
 interface RTable {
   idx: number;
@@ -63,6 +78,7 @@ interface RTable {
   turns: { p: number; e: number }; // turnos terminados por silla en esta ronda
   pending_end?: Side | null;       // terminó su turno y el rival tiene abierta la ventana de instantáneos (aún no cuenta)
   deadline: number | null;         // ms (reloj del turno de la mesa)
+  turn_since?: number;             // ms: desde cuándo se espera a la silla que tiene el turno (inactividad por relevo)
   winner: Side | null;
   closed_round: number | null;
   pub: Obj;                        // resumen público (se refresca tras cada cambio)
@@ -87,6 +103,10 @@ interface RState {
   last_closed_team: 0 | 1 | 2;
   afk: Record<string, number>;
   rotation_log: Obj | null;
+  rot_s?: number;                  // relevo por reloj: segundos entre giros (0 o ausente = relevo clásico por turnos)
+  rot_at?: number | null;          // ms del próximo giro (relevo por reloj)
+  relevo?: number;                 // giros hechos + 1 (ausente en estados antiguos: vale `round`)
+  acted?: Record<string, number>;  // quién ha actuado en este relevo
   over: boolean;
   winner_team: 0 | 1 | 2;
   result: Obj | null;
@@ -146,6 +166,19 @@ function sideOfUser(t: RTable, userId: string): Side | null {
 
 function teamIdx(side: Side): 0 | 1 { return side === "p" ? 0 : 1; }
 
+// Segundos entre relevos de las normas: ausente = ROT_DEFAULT_S, 0 (o menos) = clásico, el resto se recorta a 15-90.
+export function rotSeconds(rules: Obj | null | undefined): number {
+  const v = rules?.rotate_seconds;
+  if (v === undefined || v === null) return ROT_DEFAULT_S;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return ROT_DEFAULT_S;
+  if (n <= 0) return 0;
+  return clampInt(n, ROT_MIN_S, ROT_MAX_S, ROT_DEFAULT_S);
+}
+
+const timed = (s: RState): boolean => (s.rot_s ?? 0) > 0;
+const relevoOf = (s: RState): number => s.relevo ?? s.round;
+
 function heroHp(t: RTable, side: Side): number {
   return Math.max(0, Number(t.pub?.[side]?.hp ?? 0));
 }
@@ -204,6 +237,7 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
     const side: Side = awaitedSide(t);
     const secs = t.pub?.react ? Math.min(REACT_S, afkSeconds(s, userOf(t, side))) : afkSeconds(s, userOf(t, side));
     t.deadline = deps.now() + (secs + extraS) * 1000;
+    t.turn_since = deps.now() + extraS * 1000;
   }
   const awaitedSide = (t: RTable): Side => ((t.pub?.turn ?? t.pub?.active) === "e" ? "e" : "p");
 
@@ -228,7 +262,7 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
     const n = s.n;
     let mode = s.rotation;
     if (mode === "auto") mode = n <= 2 ? "fixed" : "random";
-    if (n <= 2) return s.round % 2 === 1 ? [1, 0] : [0, 1];       // con 2 mesas se mueve un equipo cada ronda
+    if (n <= 2) return relevoOf(s) % 2 === 1 ? [1, 0] : [0, 1];   // con 2 mesas se mueve un equipo cada relevo
     if (mode === "fixed") return [1, n - 1];
     const d1 = 1 + rnd(n - 1);
     let d2 = 1 + rnd(n - 2);
@@ -236,7 +270,8 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
     return [d1, d2];
   }
 
-  function rotate(s: RState, events: StepEvent[]): void {
+  // newRound = el giro abre ronda nueva (siempre en el clásico; cada RELEVOS_POR_RONDA relevos con el reloj).
+  function rotate(s: RState, events: StepEvent[], newRound = true): void {
     const open = openTables(s);
     const m = open.length;
     const before = new Map<string, number>();             // usuario -> mesa donde estaba sentado
@@ -270,13 +305,15 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
                      from_table: before.has(user) ? before.get(user)! : null, from_user: null, bench: true });
       }
     }
-    s.round += 1;
-    s.rotation_log = { round: s.round, moves };
+    const cur = relevoOf(s);                              // antes de girar (estados antiguos: la ronda)
+    if (newRound) s.round += 1;
+    s.relevo = cur + 1;                                   // en el clásico sigue siendo igual a la ronda
+    s.rotation_log = { round: s.round, relevo: s.relevo, moves };
     for (const t of open) {
       t.turns = { p: 0, e: 0 };
       t.done = false;
     }
-    events.push(pubRow("rotate", { round: s.round, offsets: offs, moves }));
+    events.push(pubRow("rotate", { round: s.round, relevo: s.relevo, timed: timed(s), offsets: offs, moves }));
   }
 
   // Gana la mesa `t` el equipo (1|2) de la silla ganadora
@@ -317,6 +354,7 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
   function finish(s: RState, events: StepEvent[], team: 0 | 1 | 2, why: string): void {
     s.over = true;
     s.winner_team = team;
+    s.rot_at = null;
     for (const t of s.tables) { t.deadline = null; t.done = true; }
     s.result = { winner_team: team, reason: why, round: s.round, round_wins: s.round_wins.slice(),
                  hp: [teamHp(s, 0), teamHp(s, 1)], draw: team === 0 };
@@ -337,17 +375,44 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
     else if (s.round >= s.max_rounds) verdict = decide(s, "round_cap");
     if (verdict) { finish(s, events, verdict.team, verdict.why); return; }
     rotate(s, events);
-    for (const t of openTables(s)) {
-      await refreshPub(t);
-      setDeadline(s, t, ROTATION_GRACE_S);
-    }
+    await afterRotate(s);
     events.push(pubRow("round_start", { round: s.round, max_rounds: s.max_rounds }));
   }
 
-  // ¿Han terminado todas las mesas abiertas? Entonces se cierra la ronda.
+  // Tras girar: vista pública de cada mesa y plazo nuevo para quien llega (con margen para la animación).
+  async function afterRotate(s: RState): Promise<void> {
+    const grace = timed(s) ? ROT_ANIM_S : ROTATION_GRACE_S;
+    for (const t of openTables(s)) {
+      await refreshPub(t);
+      setDeadline(s, t, grace);
+    }
+    if (timed(s)) {
+      s.rot_at = deps.now() + (ROT_ANIM_S + (s.rot_s ?? ROT_DEFAULT_S)) * 1000;
+      s.acted = {};
+    }
+  }
+
+  // Relevo por reloj: venció `rot_at`. Quien tuvo el turno buena parte del relevo sin actuar suma un plazo; después se
+  // gira a todos (y, si toca, se cierra la ronda: puntuación, fin de partida o ronda nueva).
+  async function clockRelevo(s: RState, events: StepEvent[]): Promise<void> {
+    const now = deps.now();
+    const idleMs = Math.min(s.turn_s, s.rot_s ?? ROT_DEFAULT_S) * IDLE_SHARE * 1000;
+    for (const t of openTables(s)) {
+      const u = userOf(t, awaitedSide(t));
+      if (!s.acted?.[u] && now - (t.turn_since ?? now) >= idleMs) s.afk[u] = (s.afk[u] ?? 0) + 1;
+    }
+    events.push(pubRow("relevo_end", { relevo: relevoOf(s), round: s.round }));
+    if (relevoOf(s) % RELEVOS_POR_RONDA === 0) { await endRound(s, events); return; }
+    rotate(s, events, false);
+    await afterRotate(s);
+  }
+
+  // ¿Han terminado todas las mesas abiertas? Entonces se cierra la ronda. Con el reloj solo se cierra antes de tiempo
+  // si han caído todas (el giro lo hace clockRelevo).
   async function settle(s: RState, events: StepEvent[]): Promise<void> {
     if (s.over) return;
     const open = openTables(s);
+    if (timed(s)) { if (open.length === 0) await endRound(s, events); return; }
     if (open.length === 0 || open.every((t) => t.done)) await endRound(s, events);
   }
 
@@ -390,7 +455,7 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
     }
     if (ended) {
       t.turns[ended] += 1;
-      if (t.turns.p >= s.round_turns && t.turns.e >= s.round_turns) {
+      if (!timed(s) && t.turns.p >= s.round_turns && t.turns.e >= s.round_turns) {
         t.done = true;
         t.deadline = null;
         events.push(pubRow("table_done", { table: t.idx, round: s.round }));
@@ -468,8 +533,10 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
         rotation: ["auto", "fixed", "random"].includes(rules.rotation) ? String(rules.rotation) : "auto",
         names, rings: [t1.map((x) => String(x.user_id)), t2.map((x) => String(x.user_id))],
         tables: [], round: 1, round_wins: [0, 0], last_closed_team: 0, afk: {}, rotation_log: null,
+        rot_s: rotSeconds(rules), rot_at: null, relevo: 1, acted: {},
         over: false, winner_team: 0, result: null,
       };
+      if (timed(s)) s.rot_at = deps.now() + (FIRST_GRACE_S + (s.rot_s ?? ROT_DEFAULT_S)) * 1000;
       const events: StepEvent[] = [];
       for (let i = 0; i < n; i++) {
         const a = { ...t1[i] }, b = { ...t2[i] };
@@ -487,6 +554,7 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
       }
       events.push(pubRow("relay_start", {
         win, tables: n, max_rounds: s.max_rounds, round_turns: s.round_turns, names,
+        rot_every: s.rot_s ?? 0, relevos_per_round: timed(s) ? RELEVOS_POR_RONDA : 1,
         seats: s.tables.map((t) => ({ table: t.idx, p: userOf(t, "p"), e: userOf(t, "e") })),
       }));
       events.push(pubRow("round_start", { round: 1, max_rounds: s.max_rounds }));
@@ -504,9 +572,18 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
       if (type === "surrender") return fail("surrender_not_allowed");
       if (!t.open) return fail("table_closed");
       if (t.done) return fail("table_waiting", "Tu mesa ya ha jugado esta ronda: espera a las demás.");
-      const out = parse(await deps.lua("act", JSON.stringify(t.duel), userId, JSON.stringify(action)));
+      // la acción se preparó en otra mesa (antes de un giro) o llega con el reloj del relevo ya vencido: se descarta
+      const stamp = action.relevo;
+      if (stamp !== undefined && stamp !== null && Number(stamp) !== relevoOf(s)) {
+        return fail("rotated", "Ha habido relevo: esa acción era de tu mesa anterior.");
+      }
+      if (timed(s) && s.rot_at != null && deps.now() >= s.rot_at) return fail("rotating", "¡Relevo! Esa acción llegó tarde.");
+      const clean: Obj = { ...action };
+      delete clean.relevo;
+      const out = parse(await deps.lua("act", JSON.stringify(t.duel), userId, JSON.stringify(clean)));
       if (!out.ok) return fail(String(out.error ?? "invalid_action"), out.message);
       s.afk[userId] = 0;
+      if (timed(s)) (s.acted ??= {})[userId] = 1;
       const events: StepEvent[] = [];
       await applyOutcome(s, t, seat.side, type, out, events);
       await settle(s, events);
@@ -540,6 +617,8 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
         await applyOutcome(s, t, key, "end_turn", out, events);
       }
       await settle(s, events);
+      // relevo por reloj: lo decide el servidor (el cliente solo anima la cuenta atrás y el giro)
+      if (!s.over && timed(s) && s.rot_at != null && s.rot_at <= deps.now() + 250) await clockRelevo(s, events);
       return stepResult(s, events);
     },
 
@@ -573,10 +652,10 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
         if (frozen) delete v.options;
         let inherited: Obj | null = null;
         const log = s.rotation_log;
-        if (log && log.round === s.round) {
+        if (log && (log.relevo ?? log.round) === relevoOf(s)) {
           const mv = (log.moves as Obj[]).find((x) => x.user_id === userId && x.to_table === me.table);
           if (mv && mv.from_user && mv.from_user !== userId) {
-            inherited = { round: s.round, from_user: mv.from_user, from_table: mv.from_table, table: me.table };
+            inherited = { round: s.round, relevo: relevoOf(s), from_user: mv.from_user, from_table: mv.from_table, table: me.table };
           }
         }
         my = { table: me.table, side: me.side, can_act: !frozen && (v.turn ?? v.active) === me.side, frozen, inherited, view: v };
@@ -585,17 +664,31 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
         v: 1, mode: "relay", you: userId, team, side: me?.side ?? null, bench: !!me && me.table === null,
         over: s.over, winner_team: s.winner_team, result: s.result,
         win: s.win, n: s.n, round: s.round, max_rounds: s.max_rounds, round_turns: s.round_turns,
+        // relevo por reloj: timed, cada cuántos segundos, cuánto falta (s, con décimas) y relevos por ronda
+        timed: timed(s), relevo: relevoOf(s), rot_every: s.rot_s ?? 0, relevos_per_round: timed(s) ? RELEVOS_POR_RONDA : 1,
+        rot_in: timed(s) && !s.over && s.rot_at != null ? Math.max(0, Math.round((s.rot_at - deps.now()) / 100) / 10) : null,
         rotation: s.rotation, rotation_log: s.rotation_log, rules: s.rules,
         teams, tables, my,
       };
     },
 
-    // Plazo de la partida = el de la mesa que antes vence (index.ts suma ese plazo a «ahora» tras cada paso).
+    // Plazo de la partida = el de la mesa que antes vence o el del próximo relevo (index.ts suma ese plazo a «ahora» tras cada paso).
+    // Instante exacto del mismo plazo (index.ts lo prefiere: así el relevo no se retrasa por redondear a segundos).
+    deadlineAt(state: Obj): number | null {
+      const s = state as unknown as RState;
+      if (s.over) return null;
+      let min = Infinity;
+      for (const t of s.tables) if (t.open && !t.done && t.deadline !== null) min = Math.min(min, t.deadline);
+      if (timed(s) && s.rot_at != null) min = Math.min(min, s.rot_at);
+      return Number.isFinite(min) ? min : null;
+    },
+
     turnSeconds(state: Obj): number {
       const s = state as unknown as RState;
       const now = deps.now();
       let min = Infinity;
       for (const t of s.tables) if (t.open && !t.done && t.deadline !== null) min = Math.min(min, t.deadline);
+      if (!s.over && timed(s) && s.rot_at != null) min = Math.min(min, s.rot_at);      // el próximo relevo también es un plazo
       if (!Number.isFinite(min)) return 60;
       return Math.max(1, Math.ceil((min - now) / 1000));
     },
