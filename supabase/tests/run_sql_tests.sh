@@ -576,9 +576,9 @@ ok "debug: para todos (0031)"     "999999" "$(as $DU "select debug_refill_gold()
 
 # --- 0032: El Bazar. Todos los sobres del cliente (game/data/content.lua K.packs) y las barajas de póker se compran, con el id y el precio del cliente
 q -c "update wallets set gold = 999999 where user_id = '$B'" >/dev/null
-ok "0032: 7 sobres en el catálogo"  "7" "$(srv "select count(*) from shop_items where kind = 'pack'")"
+ok "0032: 8 sobres en el catálogo (con el de las sombras, 0036)"  "8" "$(srv "select count(*) from shop_items where kind = 'pack'")"
 ok "0032: sobre de foils"           "true|1" "$(srv "select (data->>'all_foil') || '|' || (data->>'foil') from shop_items where id = 'pack:foil'")"
-for PK in "vela:4" "forja:4" "eclipse:5" "abismo:4" "prisma:4" "foil:3" "arcano:3"; do
+for PK in "vela:4" "forja:4" "eclipse:5" "abismo:4" "prisma:4" "foil:3" "arcano:3" "sombras:5"; do
   PID=${PK%%:*}; PN=${PK##*:}
   PT=$(as $B "select (select (x->>'price_today')::int from jsonb_array_elements(get_shop()->'items') x where x->>'id' = 'pack:$PID');")
   ok "0032: get_shop trae pack:$PID"  "true" "$([ -n "$PT" ] && [ "$PT" -gt 0 ] && echo true || echo "precio [$PT]")"
@@ -604,8 +604,15 @@ for IT in deck:ember:150 deck:tide:150 deck:thorn:150 deck:eclipse:250 poker_dec
   ok "0032: $IID ya comprada"  "already_owned" "$(as $B "select buy_item('$IID');")"
 done
 ok "0032: clásica no se vende"  "item_not_found" "$(as $B "select buy_item('poker_deck:clasica');")"
-ok "0032: la migración se puede repetir" "7" "$(q -f supabase/migrations/0032_bazar_compra.sql >/dev/null 2>&1; srv "select count(*) from shop_items where kind = 'pack'")"
+ok "0032: la migración se puede repetir" "8" "$(q -f supabase/migrations/0032_bazar_compra.sql >/dev/null 2>&1; srv "select count(*) from shop_items where kind = 'pack'")"
 ok "0032: sin seed, la migración da de alta los sobres" "7" "$(srv "delete from shop_items where kind = 'pack'" >/dev/null; q -f supabase/migrations/0032_bazar_compra.sql >/dev/null 2>&1; srv "select count(*) from shop_items where kind = 'pack'")"
+# --- 0036: cartas sombrías de Eclipse en el catálogo y Sobre de las sombras (solo Casa de Eclipse)
+ok "0036: la migración se puede repetir (y da de alta el sobre)" "8" "$(q -f supabase/migrations/0036_cartas_eclipse.sql >/dev/null 2>&1; srv "select count(*) from shop_items where kind = 'pack'")"
+ok "0036: cartas nuevas en el catálogo" "51" "$(srv "select count(*) from card_catalog where id ~ '^s4_([5-9][0-9]|10[01])$' and collectible")"
+ok "0036: destacadas nuevas (s4_51, s4_97, s4_99)" "f|t|t" "$(srv "select string_agg(is_foil::text, '|' order by id) from card_catalog where id in ('s4_97', 's4_99', 's4_51')" | sed 's/true/t/g;s/false/f/g')"
+ok "0036: sombras: solo cartas de Eclipse" "0" "$(q -c "update wallets set gold = 99999 where user_id = '$B'" >/dev/null; as $B "do \$\$ begin for i in 1..40 loop perform buy_pack('sombras'); end loop; end \$\$; select count(*) from jsonb_array_elements(buy_pack('sombras')->'cards') c join card_catalog k on k.id = c->>'id' where k.suit <> 4;")"
+ok "0036: sombras: 5 cartas" "5" "$(as $B "select jsonb_array_length(buy_pack('sombras')->'cards');")"
+ok "0036: los demás sobres siguen mezclando Casas (vela)" "t" "$(srv "select count(distinct c.suit) > 1 from collections k join card_catalog c on c.id = k.card_id where k.user_id = '$B'")"
 # --- perfil público con cosméticos (0035): lo ve todo el mundo, sin datos privados
 q -c "update wallets set gold = 99999 where user_id = '$C'" >/dev/null
 for it in frame:oro_viejo title:recien_llegado nameplate:brasas phrase:buena_baza background:hoguera emblem:llama; do

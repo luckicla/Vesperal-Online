@@ -5,6 +5,8 @@
 --   lua scripts/gen-catalog.lua <carpeta game/ del juego> seed      > shop_items de ejemplo (seed.sql)
 --   lua scripts/gen-catalog.lua <carpeta game/ del juego> migration > migración completa de actualización del catálogo
 --
+-- is_foil = cartas «destacadas» (C.isFeaturedFoil, las que busca el sobre prismático); foil puede salir en cualquiera.
+-- only_suit (sobre de una sola Casa, p. ej. el de las sombras): buy_pack solo saca cartas de ese palo (0036).
 -- No toca el juego: solo lo lee. Si el juego añade cartas, se genera una migración nueva con `migration`.
 local game = arg[1]
 local what = arg[2] or "catalog"
@@ -47,7 +49,7 @@ local function catalog()
     for _, c in ipairs(C.list) do
         rows[#rows + 1] = string.format("  (%s, %s, %s, %d, %d, %s, %d, %s, %s, true)",
             q(c.id), q(c.name), q(c.type), c.suit, c.rarity, c.set and q(c.set) or "null", c.cost,
-            C.isFoil[c.id] and "true" or "false", C.isFull[c.id] and "true" or "false")
+            (C.isFeaturedFoil or C.isFoil)[c.id] and "true" or "false", C.isFull[c.id] and "true" or "false")
     end
     return "insert into public.card_catalog (id, name, type, suit, rarity, set_id, cost, is_foil, is_full, collectible) values\n"
         .. table.concat(rows, ",\n")
@@ -61,7 +63,8 @@ local function seed()
     -- sobres (K.packs): las probabilidades se guardan tal cual y buy_pack las aplica
     for _, p in ipairs(K.packs) do
         local d = {name = p.name, text = p.text, count = p.count, odds = p.odds, guarantee = p.guarantee,
-                   special = p.special, foil = p.foil, full = p.full, set = p.set, suit = p.suit, all_foil = p.allFoil}
+                   special = p.special, foil = p.foil, full = p.full, set = p.set, suit = p.suit, all_foil = p.allFoil,
+                   only_suit = p.onlySuit}
         if p.types then
             local list = {}
             for t in pairs(p.types) do list[#list + 1] = t end
