@@ -5,7 +5,7 @@ Implementa la fase 1 del contrato [ONLINE.md](../ONLINE.md): base de datos con R
 ```
 supabase/
   config.toml                 CLI de Supabase (local y enlace)
-  migrations/0001..0008, 0016..0025_*.sql tablas, RLS, Storage, RPC por tema
+  migrations/0001..0008, 0016..0026_*.sql tablas, RLS, Storage, RPC por tema
   seed.sql                    objetos de la tienda con los precios del juego (generado)
   functions/match/            partidas (poll / act)
   functions/tournament/       torneos (advance)
@@ -130,6 +130,15 @@ un cosmético y uno cualquiera, 15-35 %) y 3 de la semana (baraja o baraja de p�
 descuentan lo que el jugador ya tiene. Toda compra pasa por `_buy_core` (bloquea monedero y luego inventario, cobra con `_gold_add` y entrega); el cliente nunca decide el
 precio, solo enseña `expected_price`. `profiles` gana `emblem_item`, `card_back_item` y `background_item` (legibles por todos; solo se escriben por RPC). `get_profile`, `friends_list` y
 `room_state` no se han tocado: `public._cosmetics_json(user_id)` devuelve los cinco equipados para que quien las mantenga los añada.
+
+### Tienda 3 (0026)
+
+Catálogo grande sobre el de 0023/0024 (`on conflict do nothing`: 159 objetos y 11 lotes más): marcos (20), títulos (29), dorsos de carta (18), emblemas (42), fondos (23), **dorsos de póker** (`poker_back:*`, 13),
+**estilos de foil por defecto** de las cartas (`foil_style:*`, uno por estilo de `ui/cardfx.lua`: foil, holo, poly, eclipse), **placas de nombre** (`nameplate:*`, 12), **efectos de entrada** (`entry_fx:*`, 6) y de **victoria** (`win_fx:*`, 6;
+solo recetas del motor de efectos del juego, sin arte nuevo), **frases de sala** (`phrase:*`, 24, texto bajo el nombre), barajas de póker, mazos y **lotes de temporada** (`data.season` = invierno/primavera/verano/otono, `data.months`).
+`profiles` gana `poker_back_item`, `foil_style_item`, `nameplate_item`, `entry_fx_item`, `win_fx_item` y `phrase_item`; `_cosmetics_json(user)` devuelve 11 claves y `equip_cosmetic(kind, id)` acepta los 11 tipos (columna elegida de una lista cerrada; comprueba que lo tienes).
+`_shop_in_season(data)` / `_shop_season_key(mes)`: un objeto de temporada se ve siempre pero solo se compra en sus meses (`not_available` fuera de ellos; `available=false` en `get_shop`). Rotación: 4 ofertas del día (1 sobre + 3 que no son sobre, 15-35 %) y 4 de la semana
+(baraja/baraja de póker y cosméticos, 30-50 %), deterministas por fecha UTC y filtradas por temporada. `get_shop()` añade `featured` (3 destacados de la semana, deterministas) y `season` `{key, month}`. Los precios guardan la proporción del oro del juego (un duelo da 10 y una victoria de expedición 120-180): frases 40-80, emblemas 100-340, títulos 60-1400 según rareza, efectos de entrada y victoria 300-900, marcos 240-1300, fondos 280-1000, dorsos 120-900.
 
 ### `buy_pack`
 

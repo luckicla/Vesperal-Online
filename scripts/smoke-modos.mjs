@@ -474,7 +474,7 @@ async function shop() {
   check(r.status === 200 && Array.isArray(s?.items) && s.items.length > 0, "get_shop con escaparate", `${r.status} ${errOf(r)}`);
   check(Array.isArray(s?.daily) && Array.isArray(s?.weekly) && s?.daily_ends && s?.weekly_ends, "ofertas del día y de la semana con su fin", "");
   const items = Object.fromEntries((s?.items || []).map((i) => [i.id, i]));
-  const COS = ["frame", "title", "card_back", "emblem", "background"];
+  const COS = ["frame", "title", "card_back", "emblem", "background", "poker_back", "foil_style", "nameplate", "entry_fx", "win_fx", "phrase"];
   const offers = [...(s?.daily || []), ...(s?.weekly || [])].filter((o) => !o.owned && items[o.id]);
   let bought = null;
   const offer = offers.find((o) => COS.includes(items[o.id].kind)) || offers.find((o) => items[o.id].kind !== "bundle") || offers[0];
@@ -499,6 +499,29 @@ async function shop() {
     check(r.status === 200 && r.data?.equipped?.[bought.kind] === bought.id, `equip_cosmetic ${bought.kind}`, `${r.status} ${errOf(r)}`);
     r = await rpc(B, "equip_cosmetic", { kind: bought.kind, item_id: bought.id });
     check(r.status === 400 && /not_owned/.test(errOf(r)), "B no puede equiparse lo que no tiene", `${r.status} ${errOf(r)}`);
+  }
+  // Tienda 3 (0026): destacados, temporada, categorías nuevas y objetos fuera de temporada
+  check(Array.isArray(s?.featured) && s.featured.length === 3 && s.featured.every((id) => items[id]), "get_shop: 3 destacados de la semana", JSON.stringify(s?.featured));
+  check(["invierno", "primavera", "verano", "otono"].includes(s?.season?.key), "get_shop: temporada actual", JSON.stringify(s?.season));
+  const NEWK = ["poker_back", "foil_style", "nameplate", "entry_fx", "win_fx", "phrase"];
+  check(NEWK.every((k) => (s?.items || []).some((i) => i.kind === k)), "el catálogo trae las categorías nuevas", NEWK.filter((k) => !(s?.items || []).some((i) => i.kind === k)).join());
+  const cheap = (s?.items || []).filter((i) => i.kind === "phrase" && !i.owned && i.available).sort((a, b) => a.price - b.price)[0];
+  if (check(!!cheap, "hay una frase de sala a la venta", "")) {
+    r = await rpc(A, "buy_item", { item_id: cheap.id });
+    check(r.status === 200, `buy_item ${cheap.id} (categoría nueva)`, `${r.status} ${errOf(r)}`);
+    r = await rpc(A, "equip_cosmetic", { kind: "phrase", item_id: cheap.id });
+    check(r.status === 200 && r.data?.equipped?.phrase === cheap.id, "equip_cosmetic phrase", `${r.status} ${errOf(r)}`);
+    r = await rpc(B, "equip_cosmetic", { kind: "phrase", item_id: cheap.id });
+    check(r.status === 400 && /not_owned/.test(errOf(r)), "B no puede equiparse la frase", `${r.status} ${errOf(r)}`);
+    r = await rpc(A, "equip_cosmetic", { kind: "frame", item_id: cheap.id });
+    check(r.status === 400, "equip_cosmetic con un tipo que no es del objeto se rechaza", `${r.status} ${errOf(r)}`);
+    r = await rpc(A, "equip_cosmetic", { kind: "phrase", item_id: null });
+    check(r.status === 200 && !r.data?.equipped?.phrase, "equip_cosmetic phrase null (quitar)", `${r.status} ${errOf(r)}`);
+  }
+  const closed = (s?.items || []).find((i) => i.available === false && !i.owned && i.kind === "bundle");
+  if (closed) {
+    r = await rpc(A, "buy_offer", { offer_id: closed.id, expected_price: closed.price_today });
+    check(r.status === 400 && /not_available/.test(errOf(r)), `lote de temporada ${closed.id} fuera de temporada se rechaza`, `${r.status} ${errOf(r)}`);
   }
   const pack = (s?.items || []).find((i) => i.kind === "pack" && i.available);
   if (check(!!pack, "hay un sobre en el escaparate", "")) {

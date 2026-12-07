@@ -204,7 +204,7 @@ ok "state settings.data"  "50" "$(as $A "select get_my_state()->'settings'->'dat
 ok "import una vez"      "already_imported" "$(as $D "select import_local_profile('[]', 0, '{}');")"
 
 # --- tienda: rotación
-ok "get_shop"            "59" "$(as $A "select jsonb_array_length(get_shop()->'items');")"
+ok "get_shop"            "$(srv "select count(*) from shop_items where coalesce(data->>'active','true') <> 'false'")" "$(as $A "select jsonb_array_length(get_shop()->'items');")"
 ok "rotación creada"     "1" "$(srv "select count(*) from shop_rotation")"
 # probabilidades del sobre de vela: sin 'Común' (odds {0,.9,.08,.02}); la última carta sube +1 el 20%
 q -c "update wallets set gold = 10000000 where user_id = '$C'" >/dev/null
@@ -225,8 +225,8 @@ echo "distribución de 1600 cartas de vela (rareza:cantidad): $(echo $PACKS | tr
 ok "vela sin comunes"    "" "$(echo "$PACKS" | grep '^1:')"
 
 # --- tienda 2 (0023): ofertas deterministas, buy_offer, lotes, cosméticos equipados
-ok "shop daily 3"        "3" "$(as $A "select jsonb_array_length(get_shop()->'daily');")"
-ok "shop weekly 3"       "3" "$(as $A "select jsonb_array_length(get_shop()->'weekly');")"
+ok "shop daily 4"        "4" "$(as $A "select jsonb_array_length(get_shop()->'daily');")"
+ok "shop weekly 4"       "4" "$(as $A "select jsonb_array_length(get_shop()->'weekly');")"
 ok "shop banners"        "5" "$(as $A "select jsonb_array_length(get_shop()->'banners');")"
 ok "shop cuenta atrás"   "t" "$(as $A "select ((get_shop()->>'daily_ends')::timestamptz > now() and (get_shop()->>'weekly_ends')::timestamptz >= (get_shop()->>'daily_ends')::timestamptz);")"
 ok "rotación determinista" "t" "$(srv "select _shop_compute('2026-12-06') = _shop_compute('2026-12-06')")"
@@ -319,6 +319,75 @@ SQL
 )"
 ok "aún un marco ajeno intacto" "1" "$(srv "select count(*) from profiles where frame_item is null and id = '$A'")"
 ok "oferta no puede poner precio" "price_changed" "$(as $D "select buy_offer('$(srv "select _shop_rot(null)->'weekly'->2->>'id'")', 1);")"
+
+
+# --- tienda 3 (0026): categorías nuevas, destacados, temporadas y ofertas sin sobres de cosméticos
+q -c "update wallets set gold = 500000 where user_id = '$C'" >/dev/null
+ok "0026: 15 tipos de objeto"      "15" "$(srv "select count(distinct kind) from shop_items")"
+ok "0026: id con su tipo"          "0" "$(srv "select count(*) from shop_items where split_part(id, ':', 1) <> kind")"
+ok "0026: nombres y textos"        "0" "$(srv "select count(*) from shop_items where kind <> 'pack' and (coalesce(data->>'name','') = '' or (kind not in ('deck','poker_deck') and coalesce(data->>'text','') = ''))")"
+ok "0026: rareza 1-4"              "0" "$(srv "select count(*) from shop_items where kind in ('frame','title','card_back','emblem','background','poker_back','foil_style','nameplate','entry_fx','win_fx','phrase','bundle') and coalesce((data->>'rarity')::int, 0) not between 1 and 4")"
+ok "0026: precios coherentes"      "0" "$(srv "select count(*) from shop_items where kind not in ('pack','deck','poker_deck') and price not between 30 and 2500")"
+ok "0026: lotes < suma de partes"  "0" "$(srv "select count(*) from shop_items b where b.kind = 'bundle' and b.price >= (select sum(c.price) from shop_items c where c.id in (select jsonb_array_elements_text(b.data->'items')))")"
+ok "0026: lotes con contenido real" "0" "$(srv "select count(*) from shop_items b, jsonb_array_elements_text(b.data->'items') e where b.kind = 'bundle' and not exists (select 1 from shop_items c where c.id = e and c.kind not in ('pack','bundle'))")"
+ok "0026: lotes de temporada"      "4" "$(srv "select count(*) from shop_items where kind = 'bundle' and data ? 'months'")"
+ok "0026: el catálogo viejo sigue" "700" "$(srv "select price from shop_items where id = 'bundle:brasas'")"
+ok "get_shop destacados 3"         "3" "$(as $A "select jsonb_array_length(get_shop()->'featured');")"
+ok "destacados rareza >= 3"        "0" "$(as $A "select count(*) from jsonb_array_elements_text(get_shop()->'featured') f join shop_items s on s.id = f where coalesce((s.data->>'rarity')::int, 1) < 3;")"
+ok "destacados distintos"          "3" "$(as $A "select count(distinct f) from jsonb_array_elements_text(get_shop()->'featured') f;")"
+ok "destacados deterministas"      "t" "$(srv "select _shop_featured('2026-12-07') = _shop_featured('2026-12-07')")"
+ok "destacados rotan por semana"   "t" "$(srv "select count(distinct _shop_featured(d::date)) > 3 from generate_series('2026-11-02'::date, '2027-02-22'::date, '7 day') d")"
+ok "destacados estables en la semana" "1" "$(srv "select count(distinct _shop_featured(d::date)) from generate_series('2026-12-07'::date, '2026-12-13'::date, '1 day') d")"
+ok "temporada del servidor"        "$(srv "select _shop_season_key(extract(month from now() at time zone 'utc')::int)")" "$(as $A "select get_shop()->'season'->>'key';")"
+ok "temporadas: 4 claves"          "4" "$(srv "select count(distinct _shop_season_key(m)) from generate_series(1, 12) m")"
+ok "ofertas sin sobres salvo la 1ª" "0" "$(srv "select count(*) from generate_series('2026-12-01'::date, '2027-03-01'::date, '1 day') d, jsonb_array_elements(_shop_compute(d::date)->'daily') with ordinality e(x, n) where n > 1 and x->>'id' like 'pack:%'")"
+ok "ofertas de la semana sin sobres" "0" "$(srv "select count(*) from generate_series('2026-12-01'::date, '2027-03-01'::date, '7 day') d, jsonb_array_elements(_shop_compute(d::date)->'weekly') x where x->>'id' like 'pack:%'")"
+ok "ofertas: un sobre cada día"    "91" "$(srv "select count(*) from generate_series('2026-12-01'::date, '2027-03-01'::date, '1 day') d where _shop_compute(d::date)->'daily'->0->>'id' like 'pack:%'")"
+ok "ofertas variadas (tipos nuevos)" "t" "$(srv "select count(distinct s.kind) >= 8 from generate_series('2026-12-01'::date, '2027-03-01'::date, '1 day') d, jsonb_array_elements(_shop_compute(d::date)->'offers') x join shop_items s on s.id = x->>'id'")"
+ok "ofertas sin frases ni lotes"   "0" "$(srv "select count(*) from generate_series('2026-12-01'::date, '2027-03-01'::date, '1 day') d, jsonb_array_elements(_shop_compute(d::date)->'offers') x join shop_items s on s.id = x->>'id' where s.kind in ('phrase','bundle')")"
+for k in poker_back foil_style nameplate entry_fx win_fx phrase; do
+  IT=$(srv "select id from shop_items where kind = '$k' order by price, id limit 1")
+  PR=$(srv "select price from shop_items where id = '$IT'")
+  G1=$(srv "select gold from wallets where user_id = '$C'")
+  ok "0026 $k: comprar"          "$IT" "$(as $C "select buy_item('$IT')->>'item';")"
+  ok "0026 $k: cobra"            "$((G1 - PR))" "$(srv "select gold from wallets where user_id = '$C'")"
+  ok "0026 $k: repetido"         "already_owned" "$(as $C "select buy_item('$IT');")"
+  ok "0026 $k: poseído"          "true" "$(as $C "select (select x->>'owned' from jsonb_array_elements(get_shop()->'items') x where x->>'id' = '$IT');")"
+  ok "0026 $k: no vale otro tipo" "not_owned" "$(as $C "select equip_cosmetic('title', '$IT');")"
+  ok "0026 $k: ajeno no se equipa" "not_owned" "$(as $B "select equip_cosmetic('$k', '$IT');")"
+  ok "0026 $k: equipar"          "$IT" "$(as $C "select equip_cosmetic('$k', '$IT')->>'item';")"
+  ok "0026 $k: get_cosmetics"    "$IT" "$(as $A "select get_cosmetics(jsonb_build_array('$C'::text))->'$C'->>'$k';")"
+  ok "0026 $k: get_profile"      "$IT" "$(as $A "select get_profile('$C')->'cosmetics'->>'$k';")"
+  ok "0026 $k: get_my_state"     "$IT" "$(as $C "select get_my_state()->'inventory'->'cosmetics'->'equipped'->>'$k';")"
+  ok "0026 $k: columna en profiles" "$IT" "$(srv "select ${k}_item from profiles where id = '$C'")"
+  ok "0026 $k: quitar"           "" "$(as $C "select equip_cosmetic('$k', null)->>'item';")"
+done
+ok "equipar columna directa"      "invalid_kind" "$(as $C "select equip_cosmetic('frame_item', 'frame:laurel');")"
+ok "equipar inyección"            "invalid_kind" "$(as $C "select equip_cosmetic('frame; drop table profiles', 'x');")"
+ok "perfil: 11 claves de cosméticos" "11" "$(as $A "select count(*) from jsonb_object_keys(get_profile('$C')->'cosmetics');")"
+ok "no escribe poker_back_item"   "permission denied" "$(as $A "update profiles set poker_back_item = 'poker_back:real' where id = '$A';")"
+ok "no escribe phrase_item"       "permission denied" "$(as $A "update profiles set phrase_item = 'x' where id = '$A';")"
+# lote nuevo completo y precio
+# C ya tiene el emblema... del bucle de arriba (la placa más barata): se cobra solo lo que falta (75 % de 360 = 270 menos la parte que ya tiene)
+LQ=$(as $C "select (select (x->>'price_today')::int from jsonb_array_elements(get_shop()->'items') x where x->>'id' = 'bundle:principiante');")
+ok "lote nuevo: precio con lo que ya tienes" "t" "$([ "$LQ" -lt 270 ] && [ "$LQ" -gt 0 ] && echo t)"
+ok "lote nuevo: compra"           "4" "$(as $C "select jsonb_array_length(buy_offer('bundle:principiante', $LQ)->'granted');")"
+ok "lote nuevo: repetido"         "already_owned" "$(as $C "select buy_offer('bundle:principiante');")"
+ok "lote nuevo: contenido tuyo"   "true" "$(as $C "select (select x->>'owned' from jsonb_array_elements(get_shop()->'items') x where x->>'id' = 'phrase:buena_baza');")"
+# temporadas: solo se compra en su mes
+M=$(srv "select extract(month from now() at time zone 'utc')::int")
+M2=$(( M % 12 + 1 ))
+q -c "update shop_items set data = jsonb_set(data, '{months}', '[$M]') where id = 'bundle:coleccionista'" >/dev/null
+q -c "update shop_items set data = jsonb_set(data, '{months}', '[$M2]') where id = 'bundle:cartomante'" >/dev/null
+ok "temporada: en su mes disponible"  "true" "$(as $C "select (select x->>'available' from jsonb_array_elements(get_shop()->'items') x where x->>'id' = 'bundle:coleccionista');")"
+ok "temporada: fuera no disponible"   "false" "$(as $C "select (select x->>'available' from jsonb_array_elements(get_shop()->'items') x where x->>'id' = 'bundle:cartomante');")"
+ok "temporada: fuera no se compra"    "not_available" "$(as $C "select buy_offer('bundle:cartomante');")"
+ok "temporada: fuera no se compra (item)" "not_available" "$(q -c "update shop_items set data = jsonb_set(data, '{months}', '[$M2]') where id = 'frame:laurel'" >/dev/null; as $C "select buy_item('frame:laurel');")"
+ok "temporada: en su mes se compra"   "bundle:coleccionista" "$(as $C "select buy_offer('bundle:coleccionista')->>'item';")"
+ok "temporada: nunca en ofertas fuera de su mes" "0" "$(srv "select count(*) from generate_series('2027-01-04'::date, '2027-06-28'::date, '1 day') d, jsonb_array_elements(_shop_compute(d::date)->'offers') x where x->>'id' = 'frame:laurel'")"
+ok "temporada: lote destacado en temporada" "0" "$(srv "select count(*) from generate_series('2027-01-04'::date, '2027-06-28'::date, '7 day') d where _shop_compute(d::date)->>'bundle' = 'bundle:cartomante'")"
+q -c "update shop_items set data = data - 'months' where id in ('bundle:coleccionista', 'bundle:cartomante', 'frame:laurel')" >/dev/null
+ok "tras quitar months se vende"      "frame:laurel" "$(as $C "select buy_item('frame:laurel')->>'item';")"
 
 # --- torneo: sala, inicio, partida hija y cierre con bote
 E=55555555-5555-5555-5555-555555555555
