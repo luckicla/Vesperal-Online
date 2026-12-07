@@ -552,6 +552,7 @@ DV=dddddddd-0000-0000-0000-00000000000d
 DU=dddddddd-0000-0000-0000-00000000000e
 q -c "insert into auth.users(id, raw_user_meta_data) values ('$DV','{\"username\":\"luckicla\"}'),('$DU','{\"username\":\"luckiclaa\"}')" >/dev/null
 q -c "update wallets set gold = 120 where user_id in ('$DV','$DU')" >/dev/null
+q -c "update server_config set value = 'false' where key = 'debug_gold_everyone'" >/dev/null
 ok "debug: cuenta normal no"      "not_allowed" "$(as $DU "select debug_refill_gold();")"
 ok "debug: ... y su oro no cambia" "120" "$(srv "select gold from wallets where user_id = '$DU'")"
 ok "debug: sin sesión no"         "permission denied" "$(anon "select debug_refill_gold();")"
@@ -569,6 +570,9 @@ ok "debug: compra con ese oro"    "frame:laurel" "$(as $DV "select buy_item('fra
 ok "debug: rellena otra vez"      "true" "$(as $DV "select debug_refill_gold()->>'refilled';")"
 ok "debug: por id también"        "999999" "$(srv "update server_config set value = '[\"$DU\"]' where key = 'dev_user_ids'"; as $DU "select debug_refill_gold()->>'gold';")"
 q -c "update server_config set value = '[]' where key = 'dev_user_ids'" >/dev/null
+q -c "update server_config set value = 'true' where key = 'debug_gold_everyone'" >/dev/null
+q -c "update wallets set gold = 50 where user_id = '$DU'" >/dev/null
+ok "debug: para todos (0031)"     "999999" "$(as $DU "select debug_refill_gold()->>'gold';")"
 
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 [ $FAIL -eq 0 ]
