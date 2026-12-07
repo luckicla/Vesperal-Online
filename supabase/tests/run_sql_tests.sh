@@ -547,5 +547,28 @@ ok "online: duelo, O2 sin guardar usa copia (17)" "17" "$(srv "select jsonb_arra
 # solo _member_spec (y el guardado) leen el mazo: así todos los modos usan el online
 ok "online: solo _member_spec lee el mazo" "_member_spec" "$(srv "select string_agg(p.proname, ',' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and (p.prosrc like '%->''mazo''%' or p.prosrc like '%->>''mazo''%') and p.proname not in ('save_inventory','save_online_decks','_online_decks','import_local_profile','_validate_mazo','create_user','_create_user_account','handle_new_user')")"
 
+# --- oro de depuración solo para cuentas de desarrollo (0030)
+DV=dddddddd-0000-0000-0000-00000000000d
+DU=dddddddd-0000-0000-0000-00000000000e
+q -c "insert into auth.users(id, raw_user_meta_data) values ('$DV','{\"username\":\"luckicla\"}'),('$DU','{\"username\":\"luckiclaa\"}')" >/dev/null
+q -c "update wallets set gold = 120 where user_id in ('$DV','$DU')" >/dev/null
+ok "debug: cuenta normal no"      "not_allowed" "$(as $DU "select debug_refill_gold();")"
+ok "debug: ... y su oro no cambia" "120" "$(srv "select gold from wallets where user_id = '$DU'")"
+ok "debug: sin sesión no"         "permission denied" "$(anon "select debug_refill_gold();")"
+ok "debug: autenticado sin uid"   "not_authenticated" "$(psql -qX -At -d $DB 2>&1 <<SQL | grep -m1 '^ERROR:' | sed 's/^ERROR:  //'
+begin; set local role authenticated; select debug_refill_gold(); commit;
+SQL
+)"
+ok "debug: no se llama la privada" "permission denied" "$(as $DU "select _is_dev_account('$DU');")"
+ok "debug: no lee la lista"       "permission denied" "$(as $DU "select value from server_config where key = 'dev_usernames';")"
+ok "debug: cuenta de desarrollo"  "999999" "$(as $DV "select debug_refill_gold()->>'gold';")"
+ok "debug: en el monedero"        "999999" "$(srv "select gold from wallets where user_id = '$DV'")"
+ok "debug: en el libro de oro"    "999879|999999" "$(srv "select delta || '|' || balance from gold_ledger where user_id = '$DV' and reason = 'debug_refill' order by id desc limit 1")"
+ok "debug: lleno no repite"       "false" "$(as $DV "select debug_refill_gold()->>'refilled';")"
+ok "debug: compra con ese oro"    "frame:laurel" "$(as $DV "select buy_item('frame:laurel')->>'item';")"
+ok "debug: rellena otra vez"      "true" "$(as $DV "select debug_refill_gold()->>'refilled';")"
+ok "debug: por id también"        "999999" "$(srv "update server_config set value = '[\"$DU\"]' where key = 'dev_user_ids'"; as $DU "select debug_refill_gold()->>'gold';")"
+q -c "update server_config set value = '[]' where key = 'dev_user_ids'" >/dev/null
+
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 [ $FAIL -eq 0 ]

@@ -135,6 +135,7 @@ Comunes a todos los modos: `bet` (0 = sin apuesta; se reparte al ganador o al eq
 - Al terminar una expedición del normal con sesión: `submit_offline_run`, y el servidor decide cuánto se acepta.
 - La primera vez que se inicia sesión con un perfil local, el servidor toma lo local con los mismos topes, una sola vez.
 - Sin conexión, el normal sigue funcionando y guarda en una cola lo pendiente de enviar.
+- **Oro de depuración (0030):** con el modo depuración del juego activo y sesión, el cliente llama a `debug_refill_gold()`, que solo funciona para las cuentas de desarrollo (`server_config.dev_usernames` / `dev_user_ids`): sube el oro a 999999 y lo anota en `gold_ledger` (`debug_refill`). Al resto le responde `not_allowed` y su oro no cambia. Con sesión el cliente ya no falsea el oro en local: enseña el del servidor.
 
 ## 8. Formatos (los fija el servidor; detalle y errores en `supabase/README.md`)
 
