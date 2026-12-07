@@ -417,5 +417,66 @@ ok "con correo real sí renombra" "nuevo-2" "$(as $N1 "select claim_username('Nu
 ok "renombre libera el viejo" "true" "$(anon "select username_available('nuevo-1')->>'available';")"
 ok "claim con guion"     "ana-maria" "$(as $C "select claim_username('Ana-Maria')->>'username';")"
 
+# --- mazos online (0025): el mazo y las barajas elegidas de Vesperal Online son propios; la colección y las barajas compradas, de la cuenta
+O1=bbbbbbbb-0000-0000-0000-000000000001
+O2=bbbbbbbb-0000-0000-0000-000000000002
+q -c "insert into auth.users(id, raw_user_meta_data) values ('$O1','{\"username\":\"onli-uno\"}'),('$O2','{\"username\":\"onli-dos\"}')" >/dev/null
+ok "online: cuenta nueva sin mazos online"  "null" "$(as $O1 "select jsonb_typeof(get_my_state()->'inventory'->'online');")"
+ok "online: normal tiene su mazo"            "17" "$(srv "select jsonb_array_length(decks->'mazo') from inventory where user_id = '$O1'")"
+ok "online: sin guardar se parte de una copia" "17" "$(srv "select jsonb_array_length(_member_spec('$O1', '{}'::jsonb)->'mazo')")"
+ok "online: guarda 12 cartas"   "12" "$(as $O1 "select jsonb_array_length(save_online_decks(jsonb_build_object('mazo', (select jsonb_path_query_array(decks->'mazo', '\$[0 to 11]') from inventory where user_id = '$O1')))->'mazo');")"
+ok "online: el normal no se toca" "17" "$(srv "select jsonb_array_length(decks->'mazo') from inventory where user_id = '$O1'")"
+ok "online: get_my_state lo devuelve" "12" "$(as $O1 "select jsonb_array_length(get_my_state()->'inventory'->'online'->'mazo');")"
+ok "online: get_my_state sigue con el normal" "17" "$(as $O1 "select jsonb_array_length(get_my_state()->'inventory'->'decks'->'mazo');")"
+ok "online: save_inventory (normal) no pisa el online" "12" "$(as $O1 "select save_inventory(jsonb_build_object('mazo', (select jsonb_path_query_array(decks->'mazo', '\$[0 to 13]') from inventory where user_id = '$O1')));" >/dev/null; as $O1 "select jsonb_array_length(get_my_state()->'inventory'->'online'->'mazo');")"
+ok "online: ... y el normal queda con 14" "14" "$(srv "select jsonb_array_length(decks->'mazo') from inventory where user_id = '$O1'")"
+ok "online: mazo con >3 copias"  "invalid_deck" "$(as $O1 "select save_online_decks('{\"mazo\":[\"s1_1\",\"s1_1\",\"s1_1\",\"s1_1\"]}');")"
+ok "online: mazo con carta que no tengo" "invalid_deck" "$(as $O1 "select save_online_decks('{\"mazo\":[\"s1_1\",\"s4_30\"]}');")"
+ok "online: mazo de más de 17"   "invalid_deck" "$(as $O1 "select save_online_decks(jsonb_build_object('mazo', (select jsonb_agg(card_id) from (select card_id from collections where user_id = '$O1' limit 18) t)));")"
+ok "online: baraja ajena"        "not_owned" "$(as $O1 "select save_online_decks('{\"deck\":\"ember\"}');")"
+ok "online: baraja de póker ajena" "not_owned" "$(as $O1 "select save_online_decks('{\"poker\":\"cristal\"}');")"
+ok "online: datos no objeto"     "invalid_data" "$(as $O1 "select save_online_decks('[1]');")"
+q -c "update wallets set gold = 5000 where user_id = '$O1'" >/dev/null
+as $O1 "select buy_item('deck:ember');" >/dev/null
+as $O1 "select buy_item('poker_deck:cristal');" >/dev/null
+ok "online: elige baraja comprada" "ember" "$(as $O1 "select save_online_decks('{\"deck\":\"ember\"}')->>'deck';")"
+ok "online: elige póker comprada"  "cristal" "$(as $O1 "select save_online_decks('{\"poker\":\"cristal\"}')->>'poker';")"
+ok "online: ... el mazo sigue"     "12" "$(as $O1 "select jsonb_array_length(get_my_state()->'inventory'->'online'->'mazo');")"
+ok "online: ... el normal sigue con su baraja" "starter" "$(as $O1 "select get_my_state()->'inventory'->'decks'->>'deck';")"
+ok "online: _member_spec usa el mazo online" "12" "$(srv "select jsonb_array_length(_member_spec('$O1', '{}'::jsonb)->'mazo')")"
+ok "online: _member_spec usa la baraja online" "ember" "$(srv "select _member_spec('$O1', '{}'::jsonb)->>'deck'")"
+ok "online: _member_spec usa el póker online" "cristal" "$(srv "select _member_spec('$O1', '{}'::jsonb)->>'poker'")"
+ok "online: póker de la norma manda"  "clasica" "$(srv "select _member_spec('$O1', '{\"poker_deck\":\"clasica\"}'::jsonb)->>'poker'")"
+ok "online: aleatorio no usa mazos"   "17" "$(srv "select jsonb_array_length(_member_spec('$O1', '{\"deck_rule\":\"random\"}'::jsonb)->'mazo')")"
+# la colección es de la cuenta: si pierdes una carta, el mazo online deja de valer (como el normal)
+FIRST=$(srv "select online_decks->'mazo'->>0 from inventory where user_id = '$O1'")
+q -c "update collections set count = 0 where user_id = '$O1' and card_id = '$FIRST'" >/dev/null
+ok "online: carta que ya no tienes" "deck_invalid" "$(srv "select _member_spec('$O1', '{}'::jsonb)")"
+q -c "update collections set count = 3 where user_id = '$O1' and card_id = '$FIRST'" >/dev/null
+# mazo online demasiado corto: no vale para jugar (aunque el normal sí)
+as $O1 "select save_online_decks(jsonb_build_object('mazo', (select jsonb_path_query_array(online_decks->'mazo', '\$[0 to 8]') from inventory where user_id = '$O1')));" >/dev/null
+ok "online: mazo corto no vale"  "deck_invalid" "$(srv "select _member_spec('$O1', '{}'::jsonb)")"
+ok "online: ranked con mazo corto" "deck_invalid" "$(as $O1 "select queue_join('ranked');")"
+ok "online: ... aunque el normal vale" "14" "$(srv "select jsonb_array_length(decks->'mazo') from inventory where user_id = '$O1'")"
+# RLS y permisos
+ok "online: otro no lo ve"       "0" "$(as $O2 "select count(*) from inventory where user_id = '$O1';")"
+ok "online: yo sí lo veo"        "9" "$(as $O1 "select jsonb_array_length(online_decks->'mazo') from inventory where user_id = '$O1';")"
+ok "online: no se escribe a mano" "permission denied" "$(as $O1 "update inventory set online_decks = '{}';")"
+ok "online: sin sesión no guarda" "permission denied" "$(anon "select save_online_decks('{}');")"
+# una partida online (duelo) usa el mazo online de cada uno
+as $O1 "select save_online_decks(jsonb_build_object('mazo', (select jsonb_path_query_array(decks->'mazo', '\$[0 to 11]') from inventory where user_id = '$O1')));" >/dev/null
+q -c "update wallets set gold = 1000" >/dev/null
+RO=$(as $O1 "select room_create('duel', '{}', 0)->'room'->>'id';")
+CO=$(srv "select code from rooms where id = '$RO'")
+as $O2 "select room_join('$CO');" >/dev/null
+as $O2 "select room_set_ready('$RO', true);" >/dev/null
+ok "online: duelo empieza" "playing" "$(as $O1 "select room_start('$RO')->'room'->>'status';")"
+MO=$(srv "select id from matches where room_id = '$RO'")
+ok "online: duelo, mazo online de O1 (12)" "12" "$(srv "select jsonb_array_length(s->'mazo') from matches m, jsonb_array_elements(m.state->'specs') s where m.id = '$MO' and s->>'user_id' = '$O1'")"
+ok "online: duelo, baraja de póker de O1" "cristal" "$(srv "select s->>'poker' from matches m, jsonb_array_elements(m.state->'specs') s where m.id = '$MO' and s->>'user_id' = '$O1'")"
+ok "online: duelo, O2 sin guardar usa copia (17)" "17" "$(srv "select jsonb_array_length(s->'mazo') from matches m, jsonb_array_elements(m.state->'specs') s where m.id = '$MO' and s->>'user_id' = '$O2'")"
+# solo _member_spec (y el guardado) leen el mazo: así todos los modos usan el online
+ok "online: solo _member_spec lee el mazo" "_member_spec" "$(srv "select string_agg(p.proname, ',' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and (p.prosrc like '%->''mazo''%' or p.prosrc like '%->>''mazo''%') and p.proname not in ('save_inventory','save_online_decks','_online_decks','import_local_profile','_validate_mazo','create_user','_create_user_account','handle_new_user')")"
+
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 [ $FAIL -eq 0 ]

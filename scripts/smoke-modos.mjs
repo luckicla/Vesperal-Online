@@ -2,7 +2,8 @@
 // Crea cuatro usuarios de prueba con la API admin (correo confirmado), inicia sesión con la clave publishable y juega:
 //   duelo completo con apuesta hasta la rendición · ranked (cola de dos, partida y Elo) · cooperativo de 2 (voto de ruta,
 //   unas acciones y abandono) · relevos de 4 (una rotación completa) · todos contra todos de 3 (acciones y rendiciones) ·
-//   tienda (get_shop, buy_offer, equip_cosmetic, open_pack_online) y perfil/amigos/sala con cosméticos · torneo
+//   tienda (get_shop, buy_offer, equip_cosmetic, open_pack_online) y perfil/amigos/sala con cosméticos · mazos online propios
+//   (no se comparten con el juego normal y el duelo los usa) · torneo
 //   single_elim de 4 (inscripción, primera ronda, avance y final).
 // Pase lo que pase, borra los usuarios de prueba al final (sus salas, partidas y monederos caen en cascada).
 // Entorno: SUPABASE_URL, SUPABASE_ANON_KEY (publishable), SUPABASE_SERVICE_ROLE_KEY (secret, solo alta/baja y oro de prueba).
@@ -226,6 +227,57 @@ async function duel() {
   if (result) info(`resultado: ${result.reason}`);
   const st = await rpc(B, "get_my_state");
   check(st.status === 200 && st.data?.stats?.losses >= 1, "B suma una derrota", JSON.stringify(st.data?.stats));
+}
+
+// Mazos online propios (0025): el mazo de Vesperal Online no se comparte con el del juego normal y las partidas usan el online.
+async function decks() {
+  step("Mazos online: propios (no se comparten con el juego normal) y el duelo usa el mazo online");
+  let r = await rpc(A, "get_my_state");
+  const normal = r.data?.inventory?.decks?.mazo || [];
+  check(r.status === 200 && normal.length >= 10, "A parte con un mazo del juego normal", normal.length);
+  const online = normal.slice(0, 12);
+  r = await rpc(A, "save_online_decks", { decks: { mazo: online } });
+  check(r.status === 200 && r.data?.mazo?.length === 12, "save_online_decks: A guarda 12 cartas para Vesperal Online", `${r.status} ${errOf(r)}`);
+  r = await rpc(A, "get_my_state");
+  check(r.data?.inventory?.online?.mazo?.length === 12 && r.data?.inventory?.decks?.mazo?.length === normal.length,
+    "get_my_state: inventory.online tiene 12 y el del juego normal sigue igual", `${r.data?.inventory?.online?.mazo?.length} / ${r.data?.inventory?.decks?.mazo?.length}`);
+  r = await rpc(A, "save_inventory", { decks: { mazo: normal.slice(0, 14) } });
+  check(r.status === 200, "save_inventory: A cambia el mazo del juego normal (14)", `${r.status} ${errOf(r)}`);
+  r = await rpc(A, "get_my_state");
+  check(r.data?.inventory?.online?.mazo?.length === 12 && r.data?.inventory?.decks?.mazo?.length === 14,
+    "cambiar el normal (14) no toca el online (12)", `${r.data?.inventory?.online?.mazo?.length} / ${r.data?.inventory?.decks?.mazo?.length}`);
+  r = await rpc(A, "save_online_decks", { decks: { mazo: [normal[0], normal[0], normal[0], normal[0]] } });
+  check(r.status >= 400 && /invalid_deck/.test(errOf(r)), "mazo online con 4 copias: invalid_deck", `${r.status} ${errOf(r)}`);
+  r = await rpc(A, "save_online_decks", { decks: { poker: "cristal" } });
+  check(r.status >= 400 && /not_owned/.test(errOf(r)), "baraja de póker que no es tuya: not_owned", `${r.status} ${errOf(r)}`);
+  // RLS: cada uno ve solo lo suyo
+  const mine = await http("GET", `/rest/v1/inventory?user_id=eq.${A.id}&select=online_decks`, { key: PUB, token: A.token });
+  check(mine.status === 200 && mine.data?.[0]?.online_decks?.mazo?.length === 12, "RLS: A lee sus mazos online", `${mine.status}`);
+  const other = await http("GET", `/rest/v1/inventory?user_id=eq.${A.id}&select=online_decks`, { key: PUB, token: B.token });
+  check(other.status === 200 && Array.isArray(other.data) && other.data.length === 0, "RLS: B no ve los mazos online de A", JSON.stringify(other.data).slice(0, 80));
+  // mazo online demasiado corto: no vale para jugar online, aunque el normal sí
+  r = await rpc(A, "save_online_decks", { decks: { mazo: online.slice(0, 9) } });
+  check(r.status === 200, "A deja su mazo online en 9 cartas", `${r.status} ${errOf(r)}`);
+  r = await rpc(A, "queue_join", { mode: "ranked" });
+  check(r.status >= 400 && /deck_invalid/.test(errOf(r)), "ranked con el mazo online corto: deck_invalid (el normal de 14 vale)", `${r.status} ${errOf(r)}`);
+  await rpc(A, "queue_leave");
+  r = await rpc(A, "save_online_decks", { decks: { mazo: online } });
+  check(r.status === 200 && r.data?.mazo?.length === 12, "A vuelve a 12 cartas online", `${r.status} ${errOf(r)}`);
+  // el duelo usa el mazo online (instantánea de room_start, leída con la clave de servicio)
+  const g = await roomWith(A, [B], "duel", { best_of: 1, turn_seconds: 120 }, 0, 2);
+  if (!g) return;
+  const ms = await http("GET", `/rest/v1/matches?id=eq.${g.matchId}&select=state`, { key: SEC });
+  const specs = ms.data?.[0]?.state?.specs || [];
+  const sa = specs.find((x) => x.user_id === A.id), sb = specs.find((x) => x.user_id === B.id);
+  check(!!sa && !!sb, "la partida guarda el mazo de cada jugador", `${ms.status} ${specs.length}`);
+  check(JSON.stringify(sa?.mazo) === JSON.stringify(online), "el duelo usa el MAZO ONLINE de A (12 cartas), no el del juego normal (14)", `${sa?.mazo?.length}`);
+  const bn = (await rpc(B, "get_my_state")).data?.inventory?.decks?.mazo || [];
+  check(JSON.stringify(sb?.mazo) === JSON.stringify(bn), "B, que aún no guardó mazos online, juega con una copia del suyo", `${sb?.mazo?.length}/${bn.length}`);
+  const m = new Match(g.matchId, [A, B]);
+  r = await m.poll(A, 0);
+  check(r.status === 200 && r.data?.view, "poll de la partida con el mazo online", `${r.status} ${errOf(r)}`);
+  r = await m.act(B, { type: "surrender" });
+  check(r.status === 200 && r.data?.match?.finished === true, "B se rinde y termina el duelo", `${r.status} ${errOf(r)}`);
 }
 
 async function ranked() {
@@ -590,6 +642,7 @@ async function main() {
     await release(users, k);
   };
   await run("duel", duel);
+  await run("decks", decks);
   await run("ranked", ranked);
   await run("coop", coop);
   await run("ffa", ffa);

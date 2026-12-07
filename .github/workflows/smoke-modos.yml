@@ -2,13 +2,13 @@ name: Smoke modos
 
 # Prueba de punta a punta de los modos contra el proyecto real (scripts/smoke-modos.mjs): cuatro usuarios de prueba creados
 # con la API admin (se borran al final) juegan duelo con apuesta, ranked con Elo, cooperativo, relevos con rotación, FFA,
-# torneo single_elim y la tienda con cosméticos. Solo se lanza a mano; deja al menos 5 minutos entre ejecuciones.
+# torneo single_elim, la tienda con cosméticos y los mazos online propios (el duelo usa el mazo online). Solo se lanza a mano; deja al menos 5 minutos entre ejecuciones.
 # Secretos: SUPABASE_URL, SUPABASE_ANON_KEY (publishable) y SUPABASE_SERVICE_ROLE_KEY (secret, solo alta/baja y oro de prueba).
 on:
   workflow_dispatch:
     inputs:
       only:
-        description: "Modos a probar separados por comas (duel,ranked,coop,ffa,shop,avatar,relay,tournament); vacío = todos"
+        description: "Modos a probar separados por comas (duel,decks,ranked,coop,ffa,shop,avatar,relay,tournament); vacío = todos"
         required: false
         default: ""
 

@@ -5,7 +5,7 @@ Implementa la fase 1 del contrato [ONLINE.md](../ONLINE.md): base de datos con R
 ```
 supabase/
   config.toml                 CLI de Supabase (local y enlace)
-  migrations/0001..0008, 0016..0024_*.sql tablas, RLS, Storage, RPC por tema
+  migrations/0001..0008, 0016..0025_*.sql tablas, RLS, Storage, RPC por tema
   seed.sql                    objetos de la tienda con los precios del juego (generado)
   functions/match/            partidas (poll / act)
   functions/tournament/       torneos (advance)
@@ -90,7 +90,8 @@ Al registrarse, un trigger crea perfil (con un correo interno `<nombre>@u.vesper
 | `leaderboard("limit","offset")` *(extra)* | Clasificación por rating. Ligas: Bronce <1100, Plata 1100, Oro 1300, Arcano 1500, Eclipse 1700. |
 | `get_my_state()` | Oro, colección, inventario, ajustes, perfil y topes del día, de golpe. |
 | `save_settings(data)` | Reemplaza los ajustes (objeto, máx. 16 KB). |
-| `save_inventory(decks)` | Guarda `mazo` (máx. 17, ≤3 copias y nunca más de las que tienes), `deck` y `poker` (deben ser tuyos). Ignora cambios de barajas compradas. |
+| `save_inventory(decks)` | (Juego normal.) Guarda `mazo` (máx. 17, ≤3 copias y nunca más de las que tienes), `deck` y `poker` (deben ser tuyos). Ignora cambios de barajas compradas. |
+| `save_online_decks(decks)` *(0025)* | Como `save_inventory` pero para Vesperal Online: guarda `mazo`, `deck` y `poker` en `inventory.online_decks` (propios, no se comparten con el juego normal; se parte de una copia la primera vez). `get_my_state().inventory.online` los devuelve. Los usan todas las partidas online (`_member_spec`). |
 | `buy_pack(pack_id)` | Cobra y tira el sobre en el servidor con `rollPack` del juego (ver abajo). |
 | `buy_item(item_id)` | Baraja, baraja de póker o cosmético; descuenta ofertas del día; `already_owned` si ya lo tienes. |
 | `get_shop()` *(extra)* | Catálogo con precio de hoy, ofertas del día y de la semana, lotes, carteles, si ya los tienes y cuándo cambian (ONLINE.md §8). |

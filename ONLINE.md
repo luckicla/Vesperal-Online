@@ -43,7 +43,7 @@ Todas con RLS. "Lectura propia" significa `auth.uid() = user_id`.
 | `presence` | `user_id`, `where` (`launcher`/`offline`/`online`/`lobby`/`match`), `detail`, `room_id`, `updated_at` | RPC `heartbeat` |
 | `wallets` | `user_id`, `gold` | solo RPC |
 | `collections` | `user_id`, `card_id`, `count`, `foils`, `fullarts` | solo RPC |
-| `inventory` | `user_id`, `decks` (jsonb: barajas compradas, mazo, barajas de póker), `cosmetics` (jsonb) | RPC (`save_inventory` valida contra lo que posee) |
+| `inventory` | `user_id`, `decks` (jsonb: barajas compradas, mazo y barajas elegidas **del juego normal**), `online_decks` (jsonb `{mazo, deck, poker}`: mazo y barajas elegidas **de Vesperal Online**, propios, 0025), `cosmetics` (jsonb) | RPC (`save_inventory` y `save_online_decks` validan contra lo que posees) |
 | `settings` | `user_id`, `data` (jsonb con las opciones del juego) | el propio usuario |
 | `stats_online` | `user_id`, `rating`, `wins`, `losses`, `data` (jsonb) | solo servidor. Las estadísticas offline **no** se suben |
 | `friendships` | `a`, `b` (a < b), `status` (`pending`/`accepted`/`blocked`), `requested_by` | RPC |
@@ -129,6 +129,7 @@ Comunes a todos los modos: `bet` (0 = sin apuesta; se reparte al ganador o al eq
 ## 7. Sincronización con el normal
 
 - Con sesión, al abrir el juego: `get_my_state()` sustituye oro, colección, inventario, ajustes y foto del perfil local por los del servidor. Las estadísticas offline se quedan en local.
+- **Mazos propios de Vesperal Online (0025):** el mazo de 17 cartas y la baraja elegida (héroe y póker) de Vesperal Online NO se comparten con el juego normal (colección, oro, ajustes, foto y barajas compradas sí). El juego normal sigue con `save_inventory` / `inventory.decks.mazo`; Vesperal Online usa `save_online_decks(decks)` y lee `get_my_state().inventory.online` (`{mazo, deck, poker}`; ausente hasta que se guardan: el cliente hace una copia del mazo actual la primera vez y la sube). Todas las partidas online (duelo, clasificatoria, cooperativo, relevos, todos contra todos y torneos) usan el mazo ONLINE: pasan por `_member_spec`, que lee `online_decks` (y, si una cuenta aún no tiene, una copia de las del juego normal).
 - Comprar en el Bazar con sesión: `buy_pack` o `buy_item` en el servidor.
 - Al terminar una expedición del normal con sesión: `submit_offline_run`, y el servidor decide cuánto se acepta.
 - La primera vez que se inicia sesión con un perfil local, el servidor toma lo local con los mismos topes, una sola vez.
