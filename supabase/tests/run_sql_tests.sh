@@ -545,7 +545,87 @@ ok "online: duelo, mazo online de O1 (12)" "12" "$(srv "select jsonb_array_lengt
 ok "online: duelo, baraja de póker de O1" "cristal" "$(srv "select s->>'poker' from matches m, jsonb_array_elements(m.state->'specs') s where m.id = '$MO' and s->>'user_id' = '$O1'")"
 ok "online: duelo, O2 sin guardar usa copia (17)" "17" "$(srv "select jsonb_array_length(s->'mazo') from matches m, jsonb_array_elements(m.state->'specs') s where m.id = '$MO' and s->>'user_id' = '$O2'")"
 # solo _member_spec (y el guardado) leen el mazo: así todos los modos usan el online
-ok "online: solo _member_spec lee el mazo" "_member_spec" "$(srv "select string_agg(p.proname, ',' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and (p.prosrc like '%->''mazo''%' or p.prosrc like '%->>''mazo''%') and p.proname not in ('save_inventory','save_online_decks','_online_decks','import_local_profile','_validate_mazo','create_user','_create_user_account','handle_new_user')")"
+ok "online: solo _member_spec lee el mazo" "_member_spec" "$(srv "select string_agg(p.proname, ',' order by p.proname) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and (p.prosrc like '%->''mazo''%' or p.prosrc like '%->>''mazo''%') and p.proname not in ('save_inventory','save_online_decks','_online_decks','room_set_loadout','_loadout_public','import_local_profile','_validate_mazo','create_user','_create_user_account','handle_new_user')")"
+
+# --- mazo y baraja de póker de cada jugador en la sala (0037): suyo / ajeno / inválido / temporal / normas del anfitrión
+L1=cccccccc-0000-0000-0000-000000000001
+L2=cccccccc-0000-0000-0000-000000000002
+L3=cccccccc-0000-0000-0000-000000000003
+q -c "insert into auth.users(id, raw_user_meta_data) values ('$L1','{\"username\":\"sala-uno\"}'),('$L2','{\"username\":\"sala-dos\"}'),('$L3','{\"username\":\"sala-tres\"}')" >/dev/null
+q -c "update wallets set gold = 5000 where user_id in ('$L1','$L2','$L3')" >/dev/null
+# L2 tiene, además del regalo, una carta de rareza 3 (x2); L1 tiene una carta que L2 no tiene
+RAR=$(srv "select id from card_catalog where collectible and rarity = 3 and id not in (select card_id from collections where user_id = '$L2') order by id limit 1")
+q -c "insert into collections(user_id, card_id, count) values ('$L2', '$RAR', 2) on conflict (user_id, card_id) do update set count = 2" >/dev/null
+AJENA=$(srv "select id from card_catalog where collectible and rarity = 1 and id not in (select card_id from collections where user_id = '$L2') order by id limit 1")
+q -c "insert into collections(user_id, card_id, count) values ('$L1', '$AJENA', 3) on conflict (user_id, card_id) do update set count = 3" >/dev/null
+# 12 cartas de rareza 1 que L2 tiene (1 copia de cada una)
+T12=$(srv "select jsonb_agg(card_id) from (select k.card_id from collections k join card_catalog c on c.id = k.card_id where k.user_id = '$L2' and k.count >= 1 and c.rarity = 1 order by k.card_id limit 12) t")
+T11=$(srv "select jsonb_path_query_array('$T12'::jsonb, '\$[0 to 10]')")
+RL=$(as $L1 "select room_create('duel', '{}', 0)->'room'->>'id';")
+CL=$(srv "select code from rooms where id = '$RL'")
+as $L2 "select room_join('$CL');" >/dev/null
+ok "sala mazo: sin elegir = su mazo online" "saved" "$(as $L2 "select (select m->'loadout'->>'kind' from jsonb_array_elements(room_state('$RL')->'members') m where m->>'user_id' = '$L2');")"
+ok "sala mazo: tamaño del guardado" "17" "$(as $L1 "select (select m->'loadout'->>'size' from jsonb_array_elements(room_state('$RL')->'members') m where m->>'user_id' = '$L2');")"
+ok "sala mazo: temporal suyo vale" "temp" "$(as $L2 "select (select m->'loadout'->>'kind' from jsonb_array_elements(room_set_loadout('$RL', jsonb_build_object('mazo', '$T12'::jsonb))->'members') m where m->>'user_id' = '$L2');")"
+ok "sala mazo: los demás ven cuántas cartas" "12" "$(as $L1 "select (select m->'loadout'->>'size' from jsonb_array_elements(room_state('$RL')->'members') m where m->>'user_id' = '$L2');")"
+ok "sala mazo: ... pero no sus cartas" "false" "$(as $L1 "select (room_state('$RL')::text like '%' || ('$T12'::jsonb->>0) || '%')::text;")"
+ok "sala mazo: my_loadout trae el tuyo" "12" "$(as $L2 "select jsonb_array_length(room_state('$RL')->'my_loadout'->'mazo');")"
+ok "sala mazo: my_loadout de otro no" "null" "$(as $L1 "select coalesce(jsonb_typeof(room_state('$RL')->'my_loadout'), 'null');")"
+ok "sala mazo: carta ajena"        "deck_invalid" "$(as $L2 "select room_set_loadout('$RL', jsonb_build_object('mazo', '$T11'::jsonb || jsonb_build_array('$AJENA')));")"
+ok "sala mazo: más copias de las que tiene" "deck_invalid" "$(as $L2 "select room_set_loadout('$RL', jsonb_build_object('mazo', '$T11'::jsonb || jsonb_build_array('$RAR','$RAR','$RAR')));")"
+ok "sala mazo: carta inexistente"  "deck_invalid" "$(as $L2 "select room_set_loadout('$RL', jsonb_build_object('mazo', '$T11'::jsonb || '[\"zz_9\"]'::jsonb));")"
+ok "sala mazo: menos de 10"        "deck_invalid" "$(as $L2 "select room_set_loadout('$RL', jsonb_build_object('mazo', jsonb_path_query_array('$T12'::jsonb, '\$[0 to 8]')));")"
+ok "sala mazo: más de 17"          "deck_invalid" "$(as $L2 "select room_set_loadout('$RL', jsonb_build_object('mazo', '$T12'::jsonb || '$T12'::jsonb));")"
+ok "sala mazo: no es una lista"    "deck_invalid" "$(as $L2 "select room_set_loadout('$RL', '{\"mazo\": \"s1_1\"}');")"
+ok "sala mazo: no es un objeto"    "invalid_data" "$(as $L2 "select room_set_loadout('$RL', '[1]');")"
+ok "sala mazo: el fallido no cambia lo elegido" "12" "$(as $L2 "select jsonb_array_length(room_state('$RL')->'my_loadout'->'mazo');")"
+ok "sala mazo: fuera de la sala"   "not_member" "$(as $L3 "select room_set_loadout('$RL', jsonb_build_object('mazo', '$T12'::jsonb));")"
+ok "sala mazo: el temporal no se guarda" "17" "$(srv "select jsonb_array_length(_online_decks(i)->'mazo') from inventory i where i.user_id = '$L2'")"
+# rareza máxima de la sala
+ok "sala mazo: rareza 3 con máx. 4" "temp" "$(as $L2 "select (select m->'loadout'->>'kind' from jsonb_array_elements(room_set_loadout('$RL', jsonb_build_object('mazo', '$T11'::jsonb || jsonb_build_array('$RAR')))->'members') m where m->>'user_id' = '$L2');")"
+as $L1 "select room_update_rules('$RL', '{\"max_rarity\": 2}');" >/dev/null
+ok "sala mazo: con máx. 2 ya no cumple" "false" "$(as $L1 "select (select m->'loadout'->>'ok' from jsonb_array_elements(room_state('$RL')->'members') m where m->>'user_id' = '$L2');")"
+ok "sala mazo: ... y no puede estar listo" "deck_rarity" "$(as $L2 "select room_set_ready('$RL', true);")"
+ok "sala mazo: rareza por encima de la norma" "deck_rarity" "$(as $L2 "select room_set_loadout('$RL', jsonb_build_object('mazo', '$T11'::jsonb || jsonb_build_array('$RAR')));")"
+as $L1 "select room_update_rules('$RL', '{}');" >/dev/null
+# baraja de póker
+ok "sala póker: ajena"             "not_owned" "$(as $L2 "select room_set_loadout('$RL', jsonb_build_object('mazo', '$T12'::jsonb, 'poker', 'cristal'));")"
+ok "sala póker: no es texto"       "invalid_data" "$(as $L2 "select room_set_loadout('$RL', '{\"poker\": 3}');")"
+as $L2 "select buy_item('poker_deck:cristal');" >/dev/null
+ok "sala póker: comprada"          "cristal" "$(as $L2 "select (select m->'loadout'->>'poker' from jsonb_array_elements(room_set_loadout('$RL', jsonb_build_object('mazo', '$T12'::jsonb, 'poker', 'cristal'))->'members') m where m->>'user_id' = '$L2');")"
+ok "sala póker: ... con su temporal" "12" "$(as $L2 "select jsonb_array_length(room_state('$RL')->'my_loadout'->'mazo');")"
+ok "sala póker: la clásica vale siempre" "clasica" "$(as $L1 "select (select m->'loadout'->>'poker' from jsonb_array_elements(room_set_loadout('$RL', '{\"poker\": \"clasica\"}')->'members') m where m->>'user_id' = '$L1');")"
+# normas del anfitrión: mazo aleatorio y baraja fijada bloquean la elección
+as $L1 "select room_update_rules('$RL', '{\"deck_rule\": \"random\", \"poker_deck\": \"clasica\"}');" >/dev/null
+ok "sala normas: mazo bloqueado"   "deck_locked" "$(as $L2 "select room_set_loadout('$RL', jsonb_build_object('mazo', '$T12'::jsonb));")"
+ok "sala normas: póker bloqueado"  "poker_locked" "$(as $L2 "select room_set_loadout('$RL', '{\"poker\": \"cristal\"}');")"
+ok "sala normas: se ve aleatorio"  "random|clasica|true|true" "$(as $L1 "select (select (m->'loadout'->>'kind') || '|' || (m->'loadout'->>'poker') || '|' || (m->'loadout'->>'deck_locked') || '|' || (m->'loadout'->>'poker_locked') from jsonb_array_elements(room_state('$RL')->'members') m where m->>'user_id' = '$L2');")"
+ok "sala normas: aleatorio ignora el temporal" "17" "$(srv "select jsonb_array_length(_member_spec('$L2', '{\"deck_rule\":\"random\"}'::jsonb)->'mazo')")"
+as $L1 "select room_update_rules('$RL', '{}');" >/dev/null
+ok "sala normas: al quitarlas vuelve lo elegido" "temp|cristal" "$(as $L1 "select (select (m->'loadout'->>'kind') || '|' || (m->'loadout'->>'poker') from jsonb_array_elements(room_state('$RL')->'members') m where m->>'user_id' = '$L2');")"
+# torneo: las partidas hijas leen lo elegido en la sala del torneo
+ok "sala mazo: partida hija de torneo" "12|cristal" "$(srv "select jsonb_array_length(s->'mazo') || '|' || (s->>'poker') from (select _member_spec('$L2', jsonb_build_object('tournament_room', '$RL')) s) t")"
+# al empezar, cada uno juega con lo suyo
+as $L2 "select room_set_ready('$RL', true);" >/dev/null
+ok "sala mazo: empieza" "playing" "$(as $L1 "select room_start('$RL')->'room'->>'status';")"
+ML=$(srv "select id from matches where room_id = '$RL'")
+ok "sala mazo: L2 juega su temporal" "12|cristal" "$(srv "select jsonb_array_length(s->'mazo') || '|' || (s->>'poker') from matches m, jsonb_array_elements(m.state->'specs') s where m.id = '$ML' and s->>'user_id' = '$L2'")"
+ok "sala mazo: ... con esas cartas" "true" "$(srv "select (s->'mazo' = '$T12'::jsonb)::text from matches m, jsonb_array_elements(m.state->'specs') s where m.id = '$ML' and s->>'user_id' = '$L2'")"
+ok "sala mazo: L1 su mazo online" "17|clasica" "$(srv "select jsonb_array_length(s->'mazo') || '|' || (s->>'poker') from matches m, jsonb_array_elements(m.state->'specs') s where m.id = '$ML' and s->>'user_id' = '$L1'")"
+ok "sala mazo: en juego ya no se cambia" "room_not_lobby" "$(as $L2 "select room_set_loadout('$RL', null);")"
+# volver a lo guardado y salir de la sala: lo temporal desaparece
+q -c "update matches set finished = true where room_id = '$RL'; update rooms set status = 'finished' where id = '$RL'" >/dev/null
+RL2=$(as $L1 "select room_create('coop', '{}', 0, 4)->'room'->>'id';")
+CL2=$(srv "select code from rooms where id = '$RL2'")
+as $L2 "select room_join('$CL2');" >/dev/null
+ok "sala mazo: sala nueva empieza con lo guardado" "saved" "$(as $L2 "select (select m->'loadout'->>'kind' from jsonb_array_elements(room_state('$RL2')->'members') m where m->>'user_id' = '$L2');")"
+as $L2 "select room_set_loadout('$RL2', jsonb_build_object('mazo', '$T12'::jsonb));" >/dev/null
+ok "sala mazo: coop usa el temporal" "12" "$(srv "select jsonb_array_length(_member_spec('$L2', '{}'::jsonb)->'mazo')")"
+ok "sala mazo: null vuelve a lo guardado" "saved" "$(as $L2 "select (select m->'loadout'->>'kind' from jsonb_array_elements(room_set_loadout('$RL2', null)->'members') m where m->>'user_id' = '$L2');")"
+as $L2 "select room_set_loadout('$RL2', jsonb_build_object('mazo', '$T12'::jsonb));" >/dev/null
+as $L2 "select room_leave('$RL2');" >/dev/null
+ok "sala mazo: al salir se olvida" "17" "$(srv "select jsonb_array_length(_member_spec('$L2', '{}'::jsonb)->'mazo')")"
+ok "sala mazo: sin sesión no"      "permission denied" "$(anon "select room_set_loadout('$RL2', null);")"
 
 # --- oro de depuración solo para cuentas de desarrollo (0030)
 DV=dddddddd-0000-0000-0000-00000000000d
