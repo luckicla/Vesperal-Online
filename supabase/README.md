@@ -38,6 +38,8 @@ lua scripts/test-headless.lua <game/> 30          # texlua, lua5.3 o lua5.4
 
 # SQL: base nueva `vtest` + simulación de auth/storage + todas las migraciones + recorrido de RPC y RLS
 PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/run_sql_tests.sh
+# SQL: migración 0040 (foil por carta, Tienda solo estética) sobre datos de antes: reembolsos, estilos de los foils viejos
+PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/foil_migracion_sql.sh
 
 # Torneos: lógica pura de los cinco formatos 4-32 jugadores (Node 22, sin Deno ni base de datos)
 tsc -p supabase/tests/tsconfig.functions.json      # tipos de TODAS las Edge Functions (antes: scripts/sync-lua.sh <juego>)
@@ -136,11 +138,20 @@ precio, solo enseña `expected_price`. `profiles` gana `emblem_item`, `card_back
 ### Tienda 3 (0026)
 
 Catálogo grande sobre el de 0023/0024 (`on conflict do nothing`: 159 objetos y 11 lotes más): marcos (20), títulos (29), dorsos de carta (18), emblemas (42), fondos (23), **dorsos de póker** (`poker_back:*`, 13),
-**estilos de foil por defecto** de las cartas (`foil_style:*`, uno por estilo de `ui/cardfx.lua`: foil, holo, poly, eclipse), **placas de nombre** (`nameplate:*`, 12), **efectos de entrada** (`entry_fx:*`, 6) y de **victoria** (`win_fx:*`, 6;
+**estilos de foil por defecto** de las cartas (`foil_style:*`; retirados en 0040: ahora cada copia foil tiene el suyo), **placas de nombre** (`nameplate:*`, 12), **efectos de entrada** (`entry_fx:*`, 6) y de **victoria** (`win_fx:*`, 6;
 solo recetas del motor de efectos del juego, sin arte nuevo), **frases de sala** (`phrase:*`, 24, texto bajo el nombre), barajas de póker, mazos y **lotes de temporada** (`data.season` = invierno/primavera/verano/otono, `data.months`).
 `profiles` gana `poker_back_item`, `foil_style_item`, `nameplate_item`, `entry_fx_item`, `win_fx_item` y `phrase_item`; `_cosmetics_json(user)` devuelve 11 claves y `equip_cosmetic(kind, id)` acepta los 11 tipos (columna elegida de una lista cerrada; comprueba que lo tienes).
 `_shop_in_season(data)` / `_shop_season_key(mes)`: un objeto de temporada se ve siempre pero solo se compra en sus meses (`not_available` fuera de ellos; `available=false` en `get_shop`). Rotación: 4 ofertas del día (1 sobre + 3 que no son sobre, 15-35 %) y 4 de la semana
 (baraja/baraja de póker y cosméticos, 30-50 %), deterministas por fecha UTC y filtradas por temporada. `get_shop()` añade `featured` (3 destacados de la semana, deterministas) y `season` `{key, month}`. Los precios guardan la proporción del oro del juego (un duelo da 10 y una victoria de expedición 120-180): frases 40-80, emblemas 100-340, títulos 60-1400 según rareza, efectos de entrada y victoria 300-900, marcos 240-1300, fondos 280-1000, dorsos 120-900.
+
+### Foil por carta y Tienda solo estética (0040)
+
+- **Un estilo por copia foil**, sorteado en el servidor al conseguirla entre 8 estilos (`foil_styles`, los efectos de `ui/cardfx.lua`; pesos por mil iguales que `game/data/foilstyles.lua`):
+  `foil` 340 (Común) · `gold` Pan de oro 220 (Común) · `holo` 160 (Poco común) · `frost` Escarcha 110 (Poco común) · `poly` 80 (Raro) · `aurora` 50 (Raro) · `glass` Vidriera 30 (Épico) · `eclipse` 10 (Legendario).
+  `foil_copies` (una fila por copia: `user_id`, `card_id`, `style`) la cuadra el disparador `collections_foil_sync` con `collections.foils` (sube: sortea con `_foil_style_roll()`; baja: se pierden primero las de estilo más común; se borra la carta: fuera sus copias), así cualquier RPC que toque `foils` (sobres, importación, recompensas, trueques) deja cada foil con su estilo y el cliente nunca lo elige. Los foils que ya existían recibieron uno al azar con los mismos pesos.
+  `buy_pack` / `open_pack_online` devuelven `foil_style` en cada carta (null si no es foil; la copia foil más rara, al final) y `get_foil_styles()` → `{styles: {card_id: [estilo, ...]}}` (de más raro a más común). Los clientes solo pueden leer sus `foil_copies` (RLS), nunca escribirlas.
+- **Tienda solo estética.** Los estilos de foil (`foil_style:*`) y el lote `bundle:foil_total` salen del catálogo (y de inventarios, de lo equipado y de `equip_cosmetic`); los **mazos de duelo** (`deck:*`) ya no se venden: son de todas las cuentas (se concedieron y el disparador `inventory_all_decks` se los da a las nuevas); las **barajas de póker** (con efectos) no salen nunca en la Tienda (rotación, ofertas, destacados, lotes) pero se siguen comprando en el **Bazar** con `buy_item`, como los sobres. `_buy_core`/`buy_offer` responden `not_available` a lo retirado.
+- **Lo ya comprado:** se devolvió el oro pagado por estilos de foil, por el lote de foils (entero; el título «Domador de foils» se conserva) y por mazos de duelo (`gold_ledger.reason = 'refund_retired'`, `ref` = objeto; una sola vez aunque se repita la migración). Las barajas de póker compradas se conservan.
 
 ### `buy_pack`
 
