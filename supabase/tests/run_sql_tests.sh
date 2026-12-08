@@ -511,6 +511,13 @@ NOTENGO=$(srv "select id from card_catalog where collectible and rarity >= 2 and
 ok "online: carta que no tengo, quitada" "[\"$NOTENGO\"]" "$(as $O1 "select save_online_decks('{\"mazo\":[\"s1_1\",\"$NOTENGO\"]}')->>'dropped';")"
 ok "online: más de 17, se queda en 17" "17" "$(as $O1 "select jsonb_array_length(save_online_decks(jsonb_build_object('mazo', (select jsonb_agg(card_id) from (select card_id from collections where user_id = '$O1' limit 18) t)))->'mazo');")"
 ok "online: vuelve el de 12"  "12" "$(as $O1 "select jsonb_array_length(save_online_decks(jsonb_build_object('mazo', '$MZ12'::jsonb))->'mazo');")"
+# 0047: la colección del ordenador sube a la cuenta (nunca baja) y sin topes de rareza
+LEG=$(srv "select id from card_catalog where collectible and rarity = 4 and id not in (select card_id from collections where user_id = '$O1') order by id limit 1")
+ok "push_collection sube" '"updated": 1' "$(as $O1 "select push_collection(jsonb_build_array(jsonb_build_object('card_id', '$LEG', 'count', 2, 'foils', 1)));")"
+ok "push_collection legendaria contada" "2" "$(srv "select count from collections where user_id = '$O1' and card_id = '$LEG'")"
+ok "push_collection no baja" '"updated": 0' "$(as $O1 "select push_collection(jsonb_build_array(jsonb_build_object('card_id', '$LEG', 'count', 1)));")"
+ok "push_collection sigue en 2" "2" "$(srv "select count from collections where user_id = '$O1' and card_id = '$LEG'")"
+ok "push_collection basura" "invalid_data" "$(as $O1 "select push_collection('{}'::jsonb);")"
 ok "online: mazo de todos (0040)" '"deck": "ember"' "$(as $O1 "select save_online_decks('{\"deck\":\"ember\"}');")"
 ok "online: mazo inexistente"    "not_owned" "$(as $O1 "select save_online_decks('{\"deck\":\"nada\"}');")"
 ok "online: baraja de póker ajena" "not_owned" "$(as $O1 "select save_online_decks('{\"poker\":\"cristal\"}');")"
