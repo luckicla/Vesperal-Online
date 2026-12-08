@@ -741,4 +741,6 @@ ok "pp: no se llaman las privadas" "permission denied" "$(as $A "select _cosmeti
 ok "pp: anon no lee profiles"     "permission denied" "$(anon "select count(*) from profiles;")"
 
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
+# trueques (0038) e invitaciones después de una partida (0039): su propia base
+bash supabase/tests/trueques_sql.sh || FAIL=$((FAIL+1))
 [ $FAIL -eq 0 ]

@@ -39,6 +39,9 @@ lua scripts/test-headless.lua <game/> 30          # texlua, lua5.3 o lua5.4
 # SQL: base nueva `vtest` + simulación de auth/storage + todas las migraciones + recorrido de RPC y RLS
 PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/run_sql_tests.sh
 
+# Trueques (0038) e invitaciones después de una partida (0039): base `vtest_trueques` (run_sql_tests.sh también la lanza)
+PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/trueques_sql.sh
+
 # Torneos: lógica pura de los cinco formatos 4-32 jugadores (Node 22, sin Deno ni base de datos)
 tsc -p supabase/tests/tsconfig.functions.json      # tipos de TODAS las Edge Functions (antes: scripts/sync-lua.sh <juego>)
 node --test supabase/tests/bracket.test.ts
