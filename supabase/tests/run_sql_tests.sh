@@ -503,9 +503,14 @@ ok "online: get_my_state lo devuelve" "12" "$(as $O1 "select jsonb_array_length(
 ok "online: get_my_state sigue con el normal" "17" "$(as $O1 "select jsonb_array_length(get_my_state()->'inventory'->'decks'->'mazo');")"
 ok "online: save_inventory (normal) no pisa el online" "12" "$(as $O1 "select save_inventory(jsonb_build_object('mazo', (select jsonb_path_query_array(decks->'mazo', '\$[0 to 13]') from inventory where user_id = '$O1')));" >/dev/null; as $O1 "select jsonb_array_length(get_my_state()->'inventory'->'online'->'mazo');")"
 ok "online: ... y el normal queda con 14" "14" "$(srv "select jsonb_array_length(decks->'mazo') from inventory where user_id = '$O1'")"
-ok "online: mazo con >3 copias"  "invalid_deck" "$(as $O1 "select save_online_decks('{\"mazo\":[\"s1_1\",\"s1_1\",\"s1_1\",\"s1_1\"]}');")"
-ok "online: mazo con carta que no tengo" "invalid_deck" "$(as $O1 "select save_online_decks('{\"mazo\":[\"s1_1\",\"s4_30\"]}');")"
-ok "online: mazo de más de 17"   "invalid_deck" "$(as $O1 "select save_online_decks(jsonb_build_object('mazo', (select jsonb_agg(card_id) from (select card_id from collections where user_id = '$O1' limit 18) t)));")"
+# 0045: un mazo con cartas que no valen se guarda sin ellas (y dice cuáles ha quitado); luego se vuelve al de 12
+MZ12=$(srv "select online_decks->'mazo' from inventory where user_id = '$O1'")
+ok "online: >3 copias, se queda con 3"  "3" "$(as $O1 "select jsonb_array_length(save_online_decks('{\"mazo\":[\"s1_1\",\"s1_1\",\"s1_1\",\"s1_1\"]}')->'mazo');")"
+ok "online: >3 copias, dice la quitada" '["s1_1"]' "$(as $O1 "select save_online_decks('{\"mazo\":[\"s1_1\",\"s1_1\",\"s1_1\",\"s1_1\"]}')->>'dropped';")"
+NOTENGO=$(srv "select id from card_catalog where collectible and rarity >= 2 and id not in (select card_id from collections where user_id = '$O1') order by id limit 1")
+ok "online: carta que no tengo, quitada" "[\"$NOTENGO\"]" "$(as $O1 "select save_online_decks('{\"mazo\":[\"s1_1\",\"$NOTENGO\"]}')->>'dropped';")"
+ok "online: más de 17, se queda en 17" "17" "$(as $O1 "select jsonb_array_length(save_online_decks(jsonb_build_object('mazo', (select jsonb_agg(card_id) from (select card_id from collections where user_id = '$O1' limit 18) t)))->'mazo');")"
+ok "online: vuelve el de 12"  "12" "$(as $O1 "select jsonb_array_length(save_online_decks(jsonb_build_object('mazo', '$MZ12'::jsonb))->'mazo');")"
 ok "online: mazo de todos (0040)" '"deck": "ember"' "$(as $O1 "select save_online_decks('{\"deck\":\"ember\"}');")"
 ok "online: mazo inexistente"    "not_owned" "$(as $O1 "select save_online_decks('{\"deck\":\"nada\"}');")"
 ok "online: baraja de póker ajena" "not_owned" "$(as $O1 "select save_online_decks('{\"poker\":\"cristal\"}');")"
