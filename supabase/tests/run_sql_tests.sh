@@ -85,7 +85,9 @@ ok "save_settings array" "invalid_data" "$(as $A "select save_settings('[1]');")
 ok "save_inventory deck" "ember" "$(as $A "select save_inventory('{\"deck\":\"ember\"}')->>'deck';")"
 ok "inventory mazo de todos (0040)" '"deck": "ember"' "$(as $B "select save_inventory('{\"deck\":\"ember\"}');")"
 ok "inventory deck inexistente" "not_owned" "$(as $B "select save_inventory('{\"deck\":\"nada\"}');")"
-ok "mazo >3 copias"      "invalid_deck" "$(as $A "select save_inventory('{\"mazo\":[\"s1_1\",\"s1_1\",\"s1_1\"]}');")"
+ok "mazo >3 copias"      "invalid_deck" "$(as $A "select save_inventory('{\"mazo\":[\"s1_1\",\"s1_1\",\"s1_1\",\"s1_1\"]}');")"
+ok "comunes de serie sin sobre (0044)" "3" "$(srv "select public._mazo_copies_allowed('$C', 's1_1')")"
+ok "rara sin tenerla (0044)" "0" "$(srv "select coalesce(public._mazo_copies_allowed('$C', (select id from card_catalog where rarity >= 2 and collectible and id not in (select card_id from collections where user_id = '$C') limit 1)), 0)")"
 
 # --- salas con apuesta (duelo)
 q -c "update wallets set gold = 1000" >/dev/null
@@ -521,7 +523,8 @@ ok "online: _member_spec usa el póker online" "cristal" "$(srv "select _member_
 ok "online: póker de la norma manda"  "clasica" "$(srv "select _member_spec('$O1', '{\"poker_deck\":\"clasica\"}'::jsonb)->>'poker'")"
 ok "online: aleatorio no usa mazos"   "17" "$(srv "select jsonb_array_length(_member_spec('$O1', '{\"deck_rule\":\"random\"}'::jsonb)->'mazo')")"
 # la colección es de la cuenta: si pierdes una carta, el mazo online deja de valer (como el normal)
-FIRST=$(srv "select online_decks->'mazo'->>0 from inventory where user_id = '$O1'")
+# (una común de serie no vale: todo el mundo las tiene desde el principio, 0044)
+FIRST=$(srv "select x.id from inventory i, jsonb_array_elements_text(i.online_decks->'mazo') x(id) join card_catalog c on c.id = x.id where i.user_id = '$O1' and (c.rarity > 1 or c.set_id is not null) limit 1")
 q -c "update collections set count = 0 where user_id = '$O1' and card_id = '$FIRST'" >/dev/null
 ok "online: carta que ya no tienes" "deck_invalid" "$(srv "select _member_spec('$O1', '{}'::jsonb)")"
 q -c "update collections set count = 3 where user_id = '$O1' and card_id = '$FIRST'" >/dev/null
@@ -559,7 +562,7 @@ q -c "update wallets set gold = 5000 where user_id in ('$L1','$L2','$L3')" >/dev
 # L2 tiene, además del regalo, una carta de rareza 3 (x2); L1 tiene una carta que L2 no tiene
 RAR=$(srv "select id from card_catalog where collectible and rarity = 3 and id not in (select card_id from collections where user_id = '$L2') order by id limit 1")
 q -c "insert into collections(user_id, card_id, count) values ('$L2', '$RAR', 2) on conflict (user_id, card_id) do update set count = 2" >/dev/null
-AJENA=$(srv "select id from card_catalog where collectible and rarity = 1 and id not in (select card_id from collections where user_id = '$L2') order by id limit 1")
+AJENA=$(srv "select id from card_catalog where collectible and rarity = 2 and id not in (select card_id from collections where user_id = '$L2') order by id limit 1")
 q -c "insert into collections(user_id, card_id, count) values ('$L1', '$AJENA', 3) on conflict (user_id, card_id) do update set count = 3" >/dev/null
 # 12 cartas de rareza 1 que L2 tiene (1 copia de cada una)
 T12=$(srv "select jsonb_agg(card_id) from (select k.card_id from collections k join card_catalog c on c.id = k.card_id where k.user_id = '$L2' and k.count >= 1 and c.rarity = 1 order by k.card_id limit 12) t")
