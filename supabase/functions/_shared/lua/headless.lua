@@ -126,8 +126,11 @@ end
 local function privOf(f, key)
     local s = f[key]
     local p = s.poker
+    -- undo: la última carta jugada este turno que se podría devolver a la mano (la validación de verdad la hace la acción)
+    local st = s.undo
+    local u = st and st[#st]
     return {hand = copy(s.hand) or {}, phand = copy(p.hand) or {}, revert = (p.canRevert and p.prevHand) and true or false,
-            nmult = p.nextMult}
+            nmult = p.nextMult, undo = u and {uid = u.uid, kind = u.kind, lane = u.lane} or false}
 end
 
 local function flushPriv(f)
@@ -298,6 +301,10 @@ local function sideView(f, key, viewer)
                  canRevert = mine and p.canRevert and true or false},
     }
     if mine then
+        local u = F.undoTop(f, s)
+        v.undo = u and {uid = u.uid, kind = u.kind, lane = u.lane} or false
+    end
+    if mine then
         v.hand = copy(s.hand)
         v.deck = sortedCards(s.deck)
         v.discard = copy(s.discard)
@@ -347,6 +354,8 @@ local function view(state, user_id)
                 canSwap = (not p.used) and p.swapsLeft > 0 and #p.hand > 0,
                 canRevert = (not p.used) and (p.canRevert and p.prevHand) and true or false,
             }
+            local u = F.undoTop(f, s)
+            options.undo = u and u.uid or nil
         end
         out.options = options
     end
@@ -406,6 +415,7 @@ end
 local function endTurn(state, key)
     local f = state.f
     local side, foe = f[key], f[other(key)]
+    F.undoClear(side)    -- al terminar el turno ya no se puede devolver nada
     local pp = side.poker
     if not pp.used and #pp.hand > 0 then
         -- baza sin usar: el rival gana potencia para la suya
@@ -448,7 +458,7 @@ local function cleanTarget(t)
 end
 
 -- Aplica una acción del lado `key`. Devuelve true o false, "código_de_error".
-local function applyAction(state, key, a)
+local function applyAction(state, key, a, userId)
     local f = state.f
     local side = f[key]
     local t = a.type
@@ -490,7 +500,18 @@ local function applyAction(state, key, a)
         if a.uid ~= nil and a.uid ~= inst.uid then return false, "stale_action" end
         local ok, why = F.play(f, side, a.index, cleanTarget(a.target))
         if not ok then return false, "illegal:" .. tostring(why) end
+        -- quién la jugó (en relevos otro jugador puede sentarse en este lado: solo el que la jugó la puede devolver)
+        local st = side.undo
+        if st and st[#st] and st[#st].uid == inst.uid then st[#st].by = userId end
         checkOutcome(state)
+        return true
+    elseif t == "undo" then
+        -- devolver a la mano la última carta jugada este turno: la regla y la validación están en fight.lua (F.undo)
+        local st = side.undo
+        local top = st and st[#st]
+        if top and top.by ~= nil and top.by ~= userId then return false, "undo_not_yours" end
+        local ok, why = F.undo(f, side, type(a.uid) == "number" and a.uid or nil)
+        if not ok then return false, "illegal:" .. tostring(why) end
         return true
     elseif t == "poker_swap" then
         local idx, seen = {}, {}
@@ -721,7 +742,7 @@ function H.act(stateJson, userId, actionJson)
     if not okj or type(action) ~= "table" or type(action.type) ~= "string" then return J.encode({ok = false, error = "invalid_action"}) end
     prime(state)
     local before_turn, before_game = awaited(state), state.series.game
-    local ok, res, err = pcall(applyAction, state, key, action)
+    local ok, res, err = pcall(applyAction, state, key, action, userId)
     if not ok then return J.encode({ok = false, error = "internal", message = tostring(res)}) end
     if not res then return J.encode({ok = false, error = err}) end
     state.timeouts[key] = 0

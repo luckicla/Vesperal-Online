@@ -5,6 +5,8 @@
 //
 // Acciones del duelo (action):
 //   {type:"play", index, uid?, target?}   jugar la carta `index` de la mano (target: {lane}, {side,lane}, {hero} o {handUid})
+//   {type:"undo", uid?}                   devolver a la mano la última carta jugada este turno (regla: F.undo de fight.lua;
+//                                         solo si nada ha pasado desde entonces; en relevos, solo quien la jugó)
 //   {type:"poker_swap", idx:[1..5]}       cambiar cartas de póker
 //   {type:"poker_play"}                   jugar la baza
 //   {type:"poker_revert"}                 volver a la mano anterior tras un mal cambio

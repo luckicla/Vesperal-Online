@@ -4,7 +4,7 @@
 //
 // Acciones (action.type):
 //   mapa:     vote {row}
-//   combate:  play {index, uid?, target?} · poker_swap {idx} · poker_play · poker_revert · pass {index, to} · end_turn
+//   combate:  play {index, uid?, target?} · undo {uid?} · poker_swap {idx} · poker_play · poker_revert · pass {index, to} · end_turn
 //   botín:    loot_card {index (0 = ninguna)} · loot_relic {id?} (por turnos)
 //   hoguera:  rest_do {option, card?} · rest_pick {index}
 //   mercader: buy {kind: card|relic|poker|heal|remove, index?, card?} · shop_done
