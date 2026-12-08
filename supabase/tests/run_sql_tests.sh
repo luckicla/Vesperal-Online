@@ -72,8 +72,9 @@ ok "buy_pack"            "4" "$(as $A "select jsonb_array_length(buy_pack('vela'
 q -c "update wallets set gold = 50 where user_id = '$D'" >/dev/null
 ok "buy_pack sin oro"    "insufficient_gold" "$(as $D "select buy_pack('arcano'); select buy_pack('arcano'); select buy_pack('arcano'); select buy_pack('arcano'); select buy_pack('arcano'); select buy_pack('arcano');")"
 ok "pack inexistente"    "item_not_found" "$(as $A "select buy_pack('nada');")"
-ok "buy_item deck"       "deck:ember" "$(as $A "select buy_item('deck:ember')->>'item';")"
-ok "buy_item repetido"   "already_owned" "$(as $A "select buy_item('deck:ember');")"
+# (0040) los mazos de duelo son de todos y ya no se venden
+ok "buy_item deck (0040: no se vende)" "not_available" "$(as $A "select buy_item('deck:ember');")"
+ok "buy_item deck repetido"            "not_available" "$(as $A "select buy_item('deck:ember');")"
 ok "buy_item pack"       "wrong_kind" "$(as $A "select buy_item('pack:vela');")"
 ok "RLS wallet ajena"    "0" "$(as $A "select count(*) from wallets where user_id = '$B';")"
 ok "no escribe wallet"   "permission denied" "$(as $A "update wallets set gold = 99999;")"
@@ -82,7 +83,8 @@ ok "get_my_state"        "alice" "$(as $A "select get_my_state()->'profile'->>'u
 ok "save_settings"       "true" "$(as $A "select save_settings('{\"music\": 50}')->>'ok';")"
 ok "save_settings array" "invalid_data" "$(as $A "select save_settings('[1]');")"
 ok "save_inventory deck" "ember" "$(as $A "select save_inventory('{\"deck\":\"ember\"}')->>'deck';")"
-ok "inventory deck ajeno" "not_owned" "$(as $B "select save_inventory('{\"deck\":\"ember\"}');")"
+ok "inventory mazo de todos (0040)" '"deck": "ember"' "$(as $B "select save_inventory('{\"deck\":\"ember\"}');")"
+ok "inventory deck inexistente" "not_owned" "$(as $B "select save_inventory('{\"deck\":\"nada\"}');")"
 ok "mazo >3 copias"      "invalid_deck" "$(as $A "select save_inventory('{\"mazo\":[\"s1_1\",\"s1_1\",\"s1_1\"]}');")"
 
 # --- salas con apuesta (duelo)
@@ -323,7 +325,7 @@ ok "oferta no puede poner precio" "price_changed" "$(as $D "select buy_offer('$(
 
 # --- tienda 3 (0026): categorías nuevas, destacados, temporadas y ofertas sin sobres de cosméticos
 q -c "update wallets set gold = 500000 where user_id = '$C'" >/dev/null
-ok "0026: 15 tipos de objeto"      "15" "$(srv "select count(distinct kind) from shop_items")"
+ok "0026: 14 tipos de objeto (0040: sin foil_style)" "14" "$(srv "select count(distinct kind) from shop_items")"
 ok "0026: id con su tipo"          "0" "$(srv "select count(*) from shop_items where split_part(id, ':', 1) <> kind")"
 ok "0026: nombres y textos"        "0" "$(srv "select count(*) from shop_items where kind <> 'pack' and (coalesce(data->>'name','') = '' or (kind not in ('deck','poker_deck') and coalesce(data->>'text','') = ''))")"
 ok "0026: rareza 1-4"              "0" "$(srv "select count(*) from shop_items where kind in ('frame','title','card_back','emblem','background','poker_back','foil_style','nameplate','entry_fx','win_fx','phrase','bundle') and coalesce((data->>'rarity')::int, 0) not between 1 and 4")"
@@ -345,7 +347,7 @@ ok "ofertas de la semana sin sobres" "0" "$(srv "select count(*) from generate_s
 ok "ofertas: un sobre cada día"    "91" "$(srv "select count(*) from generate_series('2026-12-01'::date, '2027-03-01'::date, '1 day') d where _shop_compute(d::date)->'daily'->0->>'id' like 'pack:%'")"
 ok "ofertas variadas (tipos nuevos)" "t" "$(srv "select count(distinct s.kind) >= 8 from generate_series('2026-12-01'::date, '2027-03-01'::date, '1 day') d, jsonb_array_elements(_shop_compute(d::date)->'offers') x join shop_items s on s.id = x->>'id'")"
 ok "ofertas sin frases ni lotes"   "0" "$(srv "select count(*) from generate_series('2026-12-01'::date, '2027-03-01'::date, '1 day') d, jsonb_array_elements(_shop_compute(d::date)->'offers') x join shop_items s on s.id = x->>'id' where s.kind in ('phrase','bundle')")"
-for k in poker_back foil_style nameplate entry_fx win_fx phrase; do
+for k in poker_back nameplate entry_fx win_fx phrase; do
   IT=$(srv "select id from shop_items where kind = '$k' order by price, id limit 1")
   PR=$(srv "select price from shop_items where id = '$IT'")
   G1=$(srv "select gold from wallets where user_id = '$C'")
@@ -502,7 +504,8 @@ ok "online: ... y el normal queda con 14" "14" "$(srv "select jsonb_array_length
 ok "online: mazo con >3 copias"  "invalid_deck" "$(as $O1 "select save_online_decks('{\"mazo\":[\"s1_1\",\"s1_1\",\"s1_1\",\"s1_1\"]}');")"
 ok "online: mazo con carta que no tengo" "invalid_deck" "$(as $O1 "select save_online_decks('{\"mazo\":[\"s1_1\",\"s4_30\"]}');")"
 ok "online: mazo de más de 17"   "invalid_deck" "$(as $O1 "select save_online_decks(jsonb_build_object('mazo', (select jsonb_agg(card_id) from (select card_id from collections where user_id = '$O1' limit 18) t)));")"
-ok "online: baraja ajena"        "not_owned" "$(as $O1 "select save_online_decks('{\"deck\":\"ember\"}');")"
+ok "online: mazo de todos (0040)" '"deck": "ember"' "$(as $O1 "select save_online_decks('{\"deck\":\"ember\"}');")"
+ok "online: mazo inexistente"    "not_owned" "$(as $O1 "select save_online_decks('{\"deck\":\"nada\"}');")"
 ok "online: baraja de póker ajena" "not_owned" "$(as $O1 "select save_online_decks('{\"poker\":\"cristal\"}');")"
 ok "online: datos no objeto"     "invalid_data" "$(as $O1 "select save_online_decks('[1]');")"
 q -c "update wallets set gold = 5000 where user_id = '$O1'" >/dev/null
@@ -676,7 +679,13 @@ ok "0032: pack inactivo"            "not_available" "$(srv "update shop_items se
 srv "update shop_items set data = data - 'active' where id = 'pack:foil'" >/dev/null
 ok "0032: pack inactivo vuelve"     "3" "$(as $B "select jsonb_array_length(buy_pack('foil')->'cards');")"
 # barajas del Bazar (K.decks de pago y poker.lua P.decks de pago): ids y precios del cliente, con descuento si hoy hay oferta
-for IT in deck:ember:150 deck:tide:150 deck:thorn:150 deck:eclipse:250 poker_deck:dorada:150 poker_deck:bufon:180 poker_deck:cristal:200 poker_deck:hierro:160 poker_deck:sangre:240 poker_deck:arcanos:260; do
+for IT in deck:ember:150 deck:tide:150 deck:thorn:150 deck:eclipse:250; do
+  IID=${IT%:*}; IP=${IT##*:}
+  ok "0032: precio base de $IID" "$IP" "$(srv "select price from shop_items where id = '$IID'")"
+  ok "0040: $IID no se vende (es de todos)" "not_available" "$(as $B "select buy_item('$IID');")"
+  ok "0040: $IID ya es tuyo" "true" "$(as $B "select (select x->>'owned' from jsonb_array_elements(get_shop()->'items') x where x->>'id' = '$IID');")"
+done
+for IT in poker_deck:dorada:150 poker_deck:bufon:180 poker_deck:cristal:200 poker_deck:hierro:160 poker_deck:sangre:240 poker_deck:arcanos:260; do
   IID=${IT%:*}; IP=${IT##*:}
   ok "0032: precio base de $IID" "$IP" "$(srv "select price from shop_items where id = '$IID'")"
   IPT=$(as $B "select (select (x->>'price_today')::int from jsonb_array_elements(get_shop()->'items') x where x->>'id' = '$IID');")
@@ -739,6 +748,61 @@ ok "pp: clasificación con cosméticos" "nameplate:brasas" "$(as $D "select (sel
 ok "pp: puesto = clasificación"   "true" "$(as $D "select ((get_public_profile('$C')->'stats'->>'rank')::int = (select (e->>'rank')::int from jsonb_array_elements(leaderboard(100, 0)) e where e->>'id' = '$C'))::text;")"
 ok "pp: no se llaman las privadas" "permission denied" "$(as $A "select _cosmetic_items_json('$C');")"
 ok "pp: anon no lee profiles"     "permission denied" "$(anon "select count(*) from profiles;")"
+
+# --- 0040: foil por carta (un estilo por copia foil, sorteado en el servidor) y Tienda solo estética
+# (0032 y 0036 se acaban de volver a aplicar y rehacen buy_pack: se vuelve a aplicar 0040, que también se puede repetir)
+ok "0040: la migración se puede repetir" "ok" "$(q -f supabase/migrations/0040_foil_por_carta.sql >/dev/null 2>&1 && echo ok)"
+ok "0040: 8 estilos, pesos suman 1000" "8|1000" "$(srv "select count(*) || '|' || sum(weight) from foil_styles")"
+ok "0040: pesos como el cliente" "foil:340,gold:220,holo:160,frost:110,poly:80,aurora:50,glass:30,eclipse:10" "$(srv "select string_agg(id || ':' || weight, ',' order by rank) from foil_styles")"
+ok "0040: toda copia foil tiene estilo" "0" "$(srv "select count(*) from collections k where k.foils <> (select count(*) from foil_copies f where f.user_id = k.user_id and f.card_id = k.card_id)")"
+ok "0040: ninguna copia de más" "0" "$(srv "select count(*) from foil_copies f where not exists (select 1 from collections k where k.user_id = f.user_id and k.card_id = f.card_id and k.foils > 0)")"
+q -c "update wallets set gold = 999999 where user_id = '$B'" >/dev/null
+FP=$(as $B "select buy_pack('foil')::text;")
+ok "0040: sobre de foils: cada carta con su estilo" "3" "$(echo "$FP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(sum(1 for c in d['cards'] if c['foil'] and c['foil_style'] in ('foil','gold','holo','frost','poly','aurora','glass','eclipse')))")"
+ok "0040: sin la clave interna w" "False" "$(echo "$FP" | python3 -c "import sys,json; d=json.load(sys.stdin); print(any('w' in c for c in d['cards']))")"
+ok "0040: el estilo del sobre es el guardado" "True" "$(echo "$FP" | python3 -c "import sys,json; d=json.load(sys.stdin); c=d['cards'][-1]; print(c['id'] + '|' + c['foil_style'])" | { IFS='|' read CID CST; [ "$(srv "select count(*) from foil_copies where user_id = '$B' and card_id = '$CID' and style = '$CST'")" -ge 1 ] && echo True || echo False; })"
+ok "0040: no foil sin estilo" "0" "$(as $B "select count(*) from jsonb_array_elements(buy_pack('vela')->'cards') c where not (c->>'foil')::boolean and c->>'foil_style' is not null;")"
+ok "0040: get_foil_styles cuadra con foils" "0" "$(as $B "select count(*) from collections k where k.user_id = '$B' and k.foils > 0 and jsonb_array_length(get_foil_styles()->'styles'->k.card_id) <> k.foils;")"
+ok "0040: get_foil_styles de más raro a más común" "t" "$(as $B "select bool_and(ok) from (select (select bool_and(coalesce(r1 >= r2, true)) from (select s.rank as r1, lead(s.rank) over (order by o) as r2 from jsonb_array_elements_text(v) with ordinality e(x, o) join foil_styles s on s.id = e.x) z) as ok from jsonb_each(get_foil_styles()->'styles') t(k, v)) y;")"
+ok "0040: solo mis estilos" "0" "$(as $A "select count(*) from foil_copies where user_id <> '$A';")"
+ok "0040: el cliente no escribe estilos" "permission denied" "$(as $B "insert into foil_copies(user_id, card_id, style) values ('$B', 's1_1', 'eclipse');")"
+ok "0040: el cliente no cambia estilos" "permission denied" "$(as $B "update foil_copies set style = 'eclipse';")"
+ok "0040: no se sortea desde el cliente" "permission denied" "$(as $B "select _foil_style_roll();")"
+# el disparador: sube -> sortea, baja -> se pierden primero las más comunes, borrar la carta -> sin copias
+srv "insert into collections(user_id, card_id, count, foils) values ('$D', 's2_3', 3, 3) on conflict (user_id, card_id) do update set count = 3, foils = 3" >/dev/null
+ok "0040: subir foils sortea estilos" "3" "$(srv "select count(*) from foil_copies where user_id = '$D' and card_id = 's2_3'")"
+srv "with x as (select id, row_number() over (order by id) n from foil_copies where user_id = '$D' and card_id = 's2_3') update foil_copies f set style = case x.n when 1 then 'foil' when 2 then 'eclipse' else 'gold' end from x where x.id = f.id" >/dev/null
+srv "update collections set foils = 1 where user_id = '$D' and card_id = 's2_3'" >/dev/null
+ok "0040: bajar foils quita las más comunes" "eclipse" "$(srv "select string_agg(style, ',') from foil_copies where user_id = '$D' and card_id = 's2_3'")"
+srv "delete from collections where user_id = '$D' and card_id = 's2_3'" >/dev/null
+ok "0040: borrar la carta borra sus copias" "0" "$(srv "select count(*) from foil_copies where user_id = '$D' and card_id = 's2_3'")"
+# reparto del sorteo (20000 tiradas): cerca de los pesos
+DIST=$(srv "select string_agg(s || ':' || n, ',' order by s) from (select _foil_style_roll() s, count(*) n from generate_series(1, 20000) g group by 1) x")
+echo "  reparto de 20000 estilos: $DIST"
+ok "0040: reparto como los pesos" "True" "$(echo "$DIST" | python3 -c "
+import sys
+d=dict((k,int(v)) for k,v in (x.split(':') for x in sys.stdin.read().strip().split(',')))
+W={'foil':340,'gold':220,'holo':160,'frost':110,'poly':80,'aurora':50,'glass':30,'eclipse':10}
+print(all(abs(d.get(k,0)/20000 - w/1000) < max(0.012, w/1000*0.25) for k,w in W.items()) and d.get('eclipse',0) > 0)")"
+# importar el perfil local: el servidor sortea los estilos de los foils importados (nunca los manda el cliente)
+FI=bbbbbbbb-0000-0000-0000-000000000040
+q -c "insert into auth.users(id, raw_user_meta_data) values ('$FI','{\"username\":\"foilimport\"}')" >/dev/null
+as $FI "select import_local_profile('[{\"card_id\":\"s1_7\",\"count\":1,\"foils\":1,\"fullarts\":0}]', 0, '{}');" >/dev/null
+ok "0040: import: foil con estilo del servidor" "1" "$(srv "select count(*) from foil_copies f join foil_styles s on s.id = f.style where f.user_id = '$FI' and f.card_id = 's1_7'")"
+ok "0040: cuenta nueva con todos los mazos" "t" "$(srv "select (decks->'decks') ?& array['starter','ember','tide','thorn','eclipse'] from inventory where user_id = '$FI'")"
+# Tienda solo estética
+ok "0040: sin estilos de foil en la Tienda" "0" "$(as $A "select count(*) from jsonb_array_elements(get_shop()->'items') x where x->>'kind' = 'foil_style' or x->>'id' = 'bundle:foil_total';")"
+ok "0040: equip foil_style ya no existe" "invalid_kind" "$(as $A "select equip_cosmetic('foil_style', 'foil_style:holo');")"
+ok "0040: comprar foil_style" "item_not_found" "$(as $A "select buy_item('foil_style:holo');")"
+ok "0040: ofertas solo estéticas (90 días)" "0" "$(srv "select count(*) from generate_series(current_date, current_date + 90, '1 day') d, jsonb_array_elements(_shop_compute(d::date)->'offers') x join shop_items s on s.id = x->>'id' where s.kind in ('deck','poker_deck','foil_style')")"
+ok "0040: ofertas de hoy solo estéticas" "0" "$(as $A "select count(*) from jsonb_array_elements(get_shop()->'rotation'->'offers') x join shop_items s on s.id = x->>'id' where s.kind in ('deck','poker_deck','foil_style');")"
+ok "0040: destacados sin foil (1 año)" "0" "$(srv "select count(*) from generate_series(current_date, current_date + 365, '7 day') d, jsonb_array_elements_text(_shop_featured(d::date)) x join shop_items s on s.id = x where s.kind in ('deck','poker_deck','foil_style')")"
+srv "update shop_rotation set items = jsonb_set(items, '{offers}', (items->'offers') || '[{\"id\": \"poker_deck:sangre\", \"percent\": 30, \"scope\": \"daily\"}]'::jsonb) where day = (now() at time zone 'utc')::date" >/dev/null
+ok "0040: baraja de póker nunca en oferta de la Tienda" "not_available" "$(as $A "select buy_offer('poker_deck:sangre', null);")"
+q -c "update wallets set gold = 5000 where user_id = '$A'" >/dev/null
+ok "0040: la baraja de póker se compra en el Bazar" "poker_deck:sangre" "$(as $A "select buy_item('poker_deck:sangre')->>'item';")"
+ok "0040: lote con algo retirado no se vende" "not_available" "$(srv "insert into shop_items(id, kind, price, data) values ('bundle:prueba_mazos', 'bundle', 100, '{\"name\": \"x\", \"rarity\": 1, \"items\": [\"deck:ember\", \"title:cartomante\"]}')" >/dev/null; as $A "select buy_offer('bundle:prueba_mazos', null);")"
+srv "delete from shop_items where id = 'bundle:prueba_mazos'" >/dev/null
 
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 # trueques (0038) e invitaciones después de una partida (0039): su propia base
