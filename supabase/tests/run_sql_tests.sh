@@ -815,4 +815,6 @@ srv "delete from shop_items where id = 'bundle:prueba_mazos'" >/dev/null
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 # trueques (0038) e invitaciones después de una partida (0039): su propia base
 bash supabase/tests/trueques_sql.sh || FAIL=$((FAIL+1))
+# pulso (0046): latido + amigos / invitaciones / trueques solo si cambian
+bash supabase/tests/pulse_sql.sh || FAIL=$((FAIL+1))
 [ $FAIL -eq 0 ]

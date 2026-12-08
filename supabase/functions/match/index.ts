@@ -1,5 +1,5 @@
 // Edge Function `match`: partidas autoritativas.
-//   POST {op:"poll", match_id, since?}              -> eventos nuevos + vista del estado para ese jugador
+//   POST {op:"poll", match_id, since?, wait?, version?} -> eventos nuevos + vista del estado para ese jugador
 //   POST {op:"act",  match_id, version, action}      -> aplica la acción, guarda y devuelve eventos + vista
 // Con el token del usuario (Authorization: Bearer ...). El estado completo (con la mano del rival) nunca sale de aquí.
 //
@@ -14,6 +14,12 @@
 //   {type:"surrender"}                    rendirse (vale aunque no sea tu turno)
 //   {type:"react_pass"}                   no responder en la ventana de instantáneos del turno rival
 // poll con since = -1: solo resincroniza (sin eventos): devuelve last_seq y la vista (para reconectar sin repetir la partida).
+// Long-polling (0046, para gastar menos peticiones): poll con `wait` (s, máx. 25) y `version` (la que ya ve el cliente) no
+// responde enseguida si nada ha cambiado: espera hasta que OTRO (rival, compañero, bot o plazo vencido) cambie la partida,
+// hasta el próximo plazo o hasta `wait` s. Los cambios del propio jugador no lo despiertan (ya los recibe en la respuesta
+// de su `act`): cada guardado apunta quién lo hizo en `state._c` ({actor: n}). Toda respuesta de poll lleva `lp: true`
+// (el cliente sabe así que puede usarlo; un servidor viejo ignora `wait` y responde al momento) y, con `wait`, la consulta
+// renueva la presencia «en partida» del jugador (`presence_touched`: el cliente no necesita mandar latidos mientras tanto).
 // La primera llamada de cada jugador (since <= 0) añade `context`: sala, normas y los dos jugadores (nombre, foto, puntuación, liga).
 // Partidas contra bot (cola, migración 0027): los turnos del bot se juegan aquí, una acción por consulta cuando ya pasó
 // su retardo (ver _shared/bot.ts); en el contexto el bot sale con su personaje (nombre, `avatar_art`, puntuación).
@@ -29,6 +35,8 @@ const MAX_EVENTS_PER_POLL = 800;
 const FIRST_TURN_GRACE_S = 20 + VERSUS_INTRO_S;   // margen extra en el primer turno (carga de la pantalla + presentación «VS»)
 const MAX_TIMEOUT_STEPS = 6;         // plazos vencidos que se procesan de una vez
 const BOT_MIN_LEFT_S = 15;           // margen mínimo que le queda al bot para terminar su turno tras cada acción
+const LP_MAX_S = 25;                 // espera máxima de un poll con `wait` (long-polling)
+const LP_STEP_MS = Number(Deno.env.get("MATCH_LP_STEP_MS") ?? "") || 600;   // cada cuánto se mira si la partida cambió
 
 const db = () => adminClient();
 
@@ -49,8 +57,10 @@ async function requireMember(roomId: string, userId: string): Promise<void> {
 class VersionMismatch extends Error {}
 
 // Guarda un paso con control de versión. Cierra la partida (reparto del bote, estadísticas, Elo) si ha terminado.
-async function commit(m: MatchRow, step: StepResult, deadline: Date | null): Promise<void> {
+// `actor`: quién provoca el cambio (id del jugador o del bot; "sys" = inicio o plazo vencido), para el long-polling.
+async function commit(m: MatchRow, step: StepResult, deadline: Date | null, actor: string): Promise<void> {
   scheduleBot(m, step);     // si el turno pasa (o sigue) en manos del bot, cuándo puede actuar
+  if (step.state) step.state._c = bumpActor(m.state?._c, actor);
   const { error } = await db().rpc("match_commit", {
     p_match: m.id,
     p_expected: m.version,
@@ -65,6 +75,16 @@ async function commit(m: MatchRow, step: StepResult, deadline: Date | null): Pro
     console.error("match_commit fallido", m.mode, error.message);
     throw new HttpError(500, "commit_failed", { message: String(error.message).slice(0, 300) });
   }
+}
+
+// Cuenta de guardados por actor ({actor: n}) que viaja en el estado (`_c`).
+function bumpActor(prev: unknown, actor: string): Obj {
+  const out: Obj = {};
+  if (prev && typeof prev === "object" && !Array.isArray(prev)) {
+    for (const [k, v] of Object.entries(prev as Obj)) if (Number.isFinite(Number(v))) out[k] = Number(v);
+  }
+  out[actor] = (out[actor] ?? 0) + 1;
+  return out;
 }
 
 function plus(seconds: number): Date {
@@ -94,7 +114,7 @@ async function loadAndAdvance(matchId: string, bots = true): Promise<MatchRow> {
           console.error("init de partida fallido", m.mode, step.error, step.message);
           throw new HttpError(500, "init_failed", { reason: step.error ?? null, message: String(step.message ?? "").slice(0, 300) });
         }
-        await commit(m, step, nextDeadline(handler, step.state, FIRST_TURN_GRACE_S));
+        await commit(m, step, nextDeadline(handler, step.state, FIRST_TURN_GRACE_S), "sys");
         continue;
       }
       // turno del bot: actúa (antes que el plazo: si nadie consultó a tiempo, el bot no pierde el turno por ello;
@@ -109,13 +129,13 @@ async function loadAndAdvance(matchId: string, bots = true): Promise<MatchRow> {
         const keep = m.deadline ? new Date(m.deadline) : plus(handler.turnSeconds(step.state));
         const floor = plus(BOT_MIN_LEFT_S);
         await commit(m, step, step.finished ? null
-          : (step.newTurn ? plus(handler.turnSeconds(step.state)) : (keep.getTime() < floor.getTime() ? floor : keep)));
+          : (step.newTurn ? plus(handler.turnSeconds(step.state)) : (keep.getTime() < floor.getTime() ? floor : keep)), botUser(m)!);
         continue;
       }
       if (!m.finished && m.deadline && Date.parse(m.deadline) < Date.now()) {
         const step = await handler.timeout(m.state);
         if (!step.ok || !step.state) throw new Error("fallo al agotar el plazo: " + step.error);
-        await commit(m, step, step.finished ? null : nextDeadline(handler, step.state));
+        await commit(m, step, step.finished ? null : nextDeadline(handler, step.state), "sys");
         continue;
       }
     } catch (e) {
@@ -201,17 +221,80 @@ async function safeView(handler: ReturnType<typeof handlerFor>, m: MatchRow, use
   }
 }
 
+// Lo mínimo para saber si la partida cambió (sin el estado entero): versión, turno, plazo, fin, bot y quién guardó.
+async function peekMatch(matchId: string): Promise<Obj> {
+  const { data, error } = await db().from("matches")
+    .select("version, turn_user, deadline, finished, bot, bot_at:state->>bot_at, c:state->_c").eq("id", matchId).maybeSingle();
+  if (error) throw new Error(error.message);
+  if (!data) throw new HttpError(404, "match_not_found");
+  return data as Obj;
+}
+
+// Con `wait`: la consulta renueva la presencia «en partida» del jugador (solo si ya estaba en esta partida o sin sala).
+async function touchPresence(userId: string, roomId: string): Promise<boolean> {
+  try {
+    const { data, error } = await db().from("presence").update({ updated_at: new Date().toISOString() })
+      .eq("user_id", userId).eq("where", "match").or(`room_id.is.null,room_id.eq.${roomId}`).select("user_id");
+    return !error && Array.isArray(data) && data.length > 0;
+  } catch (_e) {
+    return false;
+  }
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+// Espera (long-polling) a que otro cambie la partida, venza un plazo o le toque al bot. Devuelve la fila al terminar.
+async function waitForChange(matchId: string, userId: string, m: MatchRow, waitS: number): Promise<MatchRow> {
+  const startVersion = m.version;
+  const mine0 = Number((m.state?._c as Obj | undefined)?.[userId] ?? 0);
+  const endAt = Date.now() + waitS * 1000;
+  const maxSteps = Math.ceil((waitS * 1000) / Math.min(LP_STEP_MS, 250)) + 2;    // tope por si el reloj no avanza
+  let p: Obj = { version: m.version, turn_user: m.turn_user, deadline: m.deadline, finished: m.finished, bot: m.bot,
+                 bot_at: m.state?.bot_at ?? null, c: m.state?._c ?? null };
+  for (let i = 0; i < maxSteps; i++) {
+    const now = Date.now();
+    if (now >= endAt) break;
+    // ¿cuándo hay que mirar sin falta? (plazo del turno o hora del bot)
+    let wake = Math.min(endAt, now + LP_STEP_MS);
+    const dl = p.deadline ? Date.parse(String(p.deadline)) : NaN;
+    if (Number.isFinite(dl)) wake = Math.min(wake, dl + 150);
+    const botAt = p.bot_at ? Date.parse(String(p.bot_at)) : NaN;
+    if (p.turn_user && p.turn_user === botUser(p as MatchRow) && Number.isFinite(botAt)) wake = Math.min(wake, botAt + 50);
+    await sleep(Math.max(100, wake - now));
+    p = await peekMatch(matchId);
+    if (p.finished) break;
+    // la versión subió más de lo que ha subido la cuenta del propio jugador: ha cambiado algo de otro
+    const mine = Number((p.c as Obj | null)?.[userId] ?? 0);
+    if (Number(p.version) - startVersion > mine - mine0) break;
+    // plazo vencido o turno del bot ya a su hora: se procesa aquí (lo guarda con actor "sys" o el bot) y se responde
+    const t = Date.now();
+    const dlNow = p.deadline ? Date.parse(String(p.deadline)) : NaN;
+    const fake = { bot: p.bot, finished: p.finished, turn_user: p.turn_user, state: { bot_at: p.bot_at } } as unknown as MatchRow;
+    if ((Number.isFinite(dlNow) && dlNow < t) || botDue(fake, t)) {
+      const after = await loadAndAdvance(matchId);
+      if (after.version !== p.version) return after;
+    }
+  }
+  return await loadMatch(matchId);
+}
+
 async function opPoll(userId: string, body: Obj): Promise<Obj> {
   const matchId = requireUuid(body.match_id, "invalid_match_id");
   const since = Number.isInteger(body.since) && (body.since as number) >= 0 ? (body.since as number) : 0;
   const first = await loadMatch(matchId);
   await requireMember(first.room_id, userId);
-  const m = await loadAndAdvance(matchId);
-  const handler = handlerFor(m.mode);
+  const waitS = typeof body.wait === "number" && Number.isFinite(body.wait) ? Math.min(LP_MAX_S, Math.max(0, body.wait)) : 0;
+  const [advanced, touched] = await Promise.all([loadAndAdvance(matchId), waitS > 0 ? touchPresence(userId, first.room_id) : false]);
+  let m = advanced;
   // since = -1: solo resincronizar (sin repetir lo ya pasado)
   const resync = body.since === -1;
+  if (waitS > 0 && !resync && Number.isInteger(body.version) && body.version === m.version && !m.finished) {
+    m = await waitForChange(matchId, userId, m, waitS);
+  }
+  const handler = handlerFor(m.mode);
   const ev = resync ? { events: [] as Obj[], last: await lastSeq(matchId) } : await eventsFor(matchId, userId, since);
-  const out: Obj = { ok: true, match: meta(m), events: ev.events, last_seq: ev.last, view: await safeView(handler, m, userId) };
+  const out: Obj = { ok: true, lp: true, match: meta(m), events: ev.events, last_seq: ev.last, view: await safeView(handler, m, userId) };
+  if (touched) out.presence_touched = true;
   if (resync || since === 0) out.context = await matchContext(m);
   return out;
 }
@@ -242,7 +325,7 @@ async function opAct(userId: string, body: Obj): Promise<Obj> {
   const keep = m.deadline ? new Date(m.deadline) : nextDeadline(handler, step.state);
   const deadline = step.finished ? null : (step.newTurn ? nextDeadline(handler, step.state) : keep);
   try {
-    await commit(m, step, deadline);
+    await commit(m, step, deadline, userId);
   } catch (e) {
     if (e instanceof VersionMismatch) return await resync("version_mismatch", 409);
     throw e;
