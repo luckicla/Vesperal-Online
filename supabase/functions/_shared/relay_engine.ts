@@ -41,6 +41,7 @@
 //  * Concurrencia: varios jugadores actúan a la vez sobre la misma fila `matches` (control de versión). El cliente reintenta
 //    tras `version_mismatch` con la versión que devuelve el servidor.
 // deno-lint-ignore-file no-explicit-any
+import { VERSUS_INTRO_S } from "./intro.ts";
 import type { ModeHandler, Obj, StepEvent, StepResult } from "./types.ts";
 
 export type LuaCall = (fn: "new_match" | "act" | "timeout" | "view", ...args: string[]) => Promise<string>;
@@ -57,7 +58,7 @@ const other = (s: Side): Side => (s === "p" ? "e" : "p");
 
 export const WIN_MODES = ["team_hp", "rounds", "last_table"] as const;
 const ROTATION_GRACE_S = 8;        // margen tras girar (la animación)
-const FIRST_GRACE_S = 20;
+const FIRST_GRACE_S = 20 + VERSUS_INTRO_S;   // primer plazo: carga de la mesa + presentación «VS» (intro.ts)
 const AFK_AFTER = 2;               // plazos seguidos
 const AFK_TURN_S = 6;
 const MAX_EVENTS_PER_STEP = 4000;

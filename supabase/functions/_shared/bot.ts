@@ -6,10 +6,12 @@
 //     cada carta y el cliente anima cada jugada por separado, como con una persona.
 // deno-lint-ignore-file no-explicit-any
 import type { MatchRow, Obj, StepResult } from "./types.ts";
+import { VERSUS_INTRO_S } from "./intro.ts";
 
 // Retardos en milisegundos [mínimo, máximo] (al azar en ese intervalo).
 export const BOT_DELAYS: Record<string, [number, number]> = {
-  first: [5500, 8000],    // primer turno de la partida (el cliente aún está cargando la mesa)
+  // primer turno de la partida: la carga de la mesa y la presentación «VS» (intro.ts), y luego 4-6,5 s «pensando»
+  first: [4000 + VERSUS_INTRO_S * 1000, 6500 + VERSUS_INTRO_S * 1000],
   start: [2600, 4800],    // empieza su turno
   step: [1100, 2600],     // entre una acción y la siguiente dentro de su turno
   react: [1500, 3200],    // ventana de instantáneos en el turno del jugador

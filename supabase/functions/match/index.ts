@@ -21,9 +21,10 @@ import { adminClient, authUser, requireUuid } from "../_shared/supa.ts";
 import { handlerFor } from "../_shared/modes.ts";
 import { botContextPlayer, botDue, botUser, scheduleBot } from "../_shared/bot.ts";
 import type { MatchRow, Obj, StepResult } from "../_shared/types.ts";
+import { VERSUS_INTRO_S } from "../_shared/intro.ts";
 
 const MAX_EVENTS_PER_POLL = 800;
-const FIRST_TURN_GRACE_S = 20;       // margen extra en el primer turno (carga de la pantalla)
+const FIRST_TURN_GRACE_S = 20 + VERSUS_INTRO_S;   // margen extra en el primer turno (carga de la pantalla + presentación «VS»)
 const MAX_TIMEOUT_STEPS = 6;         // plazos vencidos que se procesan de una vez
 const BOT_MIN_LEFT_S = 15;           // margen mínimo que le queda al bot para terminar su turno tras cada acción
 

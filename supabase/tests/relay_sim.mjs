@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import assert from "node:assert/strict";
 import { createRelayHandler } from "../functions/_shared/relay_engine.ts";
+import { VERSUS_INTRO_S } from "../functions/_shared/intro.ts";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const ROOT = join(here, "..", "..");
@@ -288,11 +289,11 @@ async function clockTests() {
   assert(st.ok);
   let s = jsonb(st.state);
   assert.equal(s.rot_s, 20);
-  assert.equal(s.rot_at, t0 + (20 + 20) * 1000, "primer relevo: margen de carga + intervalo");
+  assert.equal(s.rot_at, t0 + (20 + VERSUS_INTRO_S + 20) * 1000, "primer relevo: margen de carga + presentación VS + intervalo");
   const v0 = await h.view(s, specs[0].user_id);
   assert.equal(v0.timed, true); assert.equal(v0.relevo, 1); assert.equal(v0.rot_every, 20); assert.equal(v0.relevos_per_round, 3);
-  assert.equal(v0.rot_in, 40);
-  assert(h.turnSeconds(s) <= 40, "el plazo de la partida llega como mucho al relevo");
+  assert.equal(v0.rot_in, 40 + VERSUS_INTRO_S);
+  assert(h.turnSeconds(s) <= 40 + VERSUS_INTRO_S, "el plazo de la partida llega como mucho al relevo");
   // normas: ausente = 25 s; 0 = clásico; fuera de rango se recorta
   const def = jsonb((await h.init({ init: false, rules: { win: "team_hp" }, specs })).state);
   assert.equal(def.rot_s, 25);

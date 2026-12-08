@@ -1,5 +1,5 @@
 #!/bin/bash
-# Prueba SQL de los bots de la cola (migración 0027): cuenta interna, emparejamiento con bot tras `bots.after_s` segundos
+# Prueba SQL de los bots de la cola (migración 0027): cuenta interna, emparejamiento con bot tras la espera (0042: adaptativa)
 # (y nunca si hay una persona esperando), personaje (nombre, retrato del juego, puntuación cercana), mazo del bot,
 # cierre con match_commit sin Elo ni victorias oficiales (y con ranked_elo_factor), sin oro, y bots desactivados.
 # Usa la base `vtest_bots`. Uso: PGHOST=... PGPORT=... PGUSER=postgres supabase/tests/bots_sql.sh
@@ -59,8 +59,8 @@ ok "todos los retratos existen en art/retratos" "t" "$(srv "select bool_and(x ~ 
 
 # --- cola: antes de tiempo no hay bot; después, sí ----------------------------------------------
 ok "A entra en ranked"      "waiting" "$(as $A "select queue_join('ranked')->>'status';")"
-waited $A 10
-ok "a los 10 s sigue"       "waiting" "$(as $A "select queue_poll()->>'status';")"
+waited $A 4
+ok "a los 4 s sigue"        "waiting" "$(as $A "select queue_poll()->>'status';")"
 waited $A 26
 R=$(as $A "select queue_poll();")
 ok "a los 26 s: bot"        "matched" "$(echo "$R" | python3 -c "import sys,json; print(json.load(sys.stdin)['status'])")"
@@ -127,8 +127,8 @@ q -c "update server_config set value = value || '{\"enabled\": true, \"modes\": 
 as $A "select queue_join('ranked');" >/dev/null; waited $A 90
 ok "ranked sin bots: espera" "waiting" "$(as $A "select queue_poll()->>'status';")"
 as $A "select queue_leave();" >/dev/null
-q -c "update server_config set value = value || '{\"modes\": [\"duel\", \"ranked\"], \"after_s\": 0}' where key = 'bots'" >/dev/null
-ok "after_s = 0: bot al entrar" "matched" "$(as $A "select queue_join('ranked')->>'status';")"
+q -c "update server_config set value = value || '{\"modes\": [\"duel\", \"ranked\"], \"after_s\": 0}' || jsonb_build_object('wait', value->'wait' || '{\"enabled\": false}') where key = 'bots'" >/dev/null
+ok "after_s = 0 (espera fija): bot al entrar" "matched" "$(as $A "select queue_join('ranked')->>'status';")"
 
 echo "Pruebas SQL de bots: $PASS correctas, $FAIL falladas"
 [ $FAIL -eq 0 ]
