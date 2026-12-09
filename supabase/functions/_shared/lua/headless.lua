@@ -326,13 +326,24 @@ local function awaited(state)
     return state.f.active
 end
 
+-- Acabados limpios de un lado (spec.cos viene del servidor; se vuelve a validar: solo cartas del catalogo y estilos de la lista).
+local okFS, FStyles = pcall(require, "data.foilstyles")     -- (un checkout del juego sin foils: sin acabados)
+if not okFS then FStyles = {cleanCos = function() return {} end} end
+local function cosOf(state, key)
+    local sp = state.specs[key]
+    if not sp or type(sp.cos) ~= "table" then return nil end
+    local c = FStyles.cleanCos(sp.cos, function(id) return C.byId[id] ~= nil end)
+    return next(c) and c or nil
+end
+
 local function view(state, user_id)
     local f = state.f
     local you = sideOf(state, user_id)
     local out = {
         v = H.VERSION, mode = state.mode, you = you, over = state.over or false,
-        players = {p = {user_id = state.players.p.user_id, deck = state.specs.p.deck, poker = state.specs.p.poker},
-                   e = {user_id = state.players.e.user_id, deck = state.specs.e.deck, poker = state.specs.e.poker}},
+        -- cos: acabados (foil con estilo / full art) de las cartas de cada jugador, para que el rival las vea como las ve su dueño
+        players = {p = {user_id = state.players.p.user_id, deck = state.specs.p.deck, poker = state.specs.p.poker, cos = cosOf(state, "p")},
+                   e = {user_id = state.players.e.user_id, deck = state.specs.e.deck, poker = state.specs.e.poker, cos = cosOf(state, "e")}},
         series = copy(state.series), round = f.round, active = f.active, first = f.first, outcome = f.outcome,
         uid = f.uid,      -- último identificador de carta usado (las fichas nuevas que cree tu jugada predicha tendrán los mismos)
         turn = awaited(state), react = state.react and {side = state.react.side, ender = state.react.ender} or nil,

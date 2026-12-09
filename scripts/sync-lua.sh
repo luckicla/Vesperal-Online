@@ -61,6 +61,9 @@ mods = {
     "data.coop": "game/data/coop.lua",
     "coop_headless": "coop_headless.lua",
 }
+# estilos de foil (0049: los acabados de cada jugador viajan en la partida); un checkout del juego sin ellos sigue valiendo (sin foils)
+if os.path.exists(os.path.join(lua, "game/data/foilstyles.lua")):
+    mods["data.foilstyles"] = "game/data/foilstyles.lua"
 # FFA (todos contra todos): reglas del juego y adaptador del servidor
 mods.update({"logic.ffa": "game/logic/ffa.lua", "ffa_headless": "ffa_headless.lua"})
 out = ["// GENERADO por scripts/sync-lua.sh. No editar ni subir al repositorio.",

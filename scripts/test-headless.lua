@@ -330,6 +330,20 @@ do
     assert(not bad4.ok)
 end
 
+-- acabados de las cartas (0049): el rival los ve en la vista; estilos y cartas desconocidos se descartan
+do
+    local sa = spec("a", "starter", "clasica", 1)
+    sa.cos = {s4_6 = {foil = "eclipse", full = true}, s1_7 = {foil = "gold"}, nope = {foil = "gold"}, s1_1 = {foil = "hacker"}}
+    local r = J.decode(H.new_match(J.encode({specs = {sa, spec("b", "ember", "clasica", 2)}, rules = {best_of = 1}, seed = 3})))
+    assert(r.ok, "duelo con acabados")
+    for _, k in ipairs({"p", "e"}) do
+        local c = r.view[k].players.p.cos
+        assert(c and c.s4_6.foil == "eclipse" and c.s4_6.full == true and c.s1_7.foil == "gold", "el rival ve los acabados")
+        assert(c.nope == nil and c.s1_1 == nil, "carta o estilo desconocido descartado")
+        assert(r.view[k].players.e.cos == nil, "sin acabados no hay cos")
+    end
+end
+
 print(string.format("duelos de serie: %d · acciones: %d · eventos: %d · acciones rechazadas: %d · fin por tiempo: %d",
     stats.series, stats.actions, stats.events, stats.errors, stats.byTimeout))
 print(string.format("ventanas de instantáneos: %d (comprobadas %d) · pausas guardadas: %d", stats.reacts or 0, stats.reactChecks or 0, stats.waits or 0))
