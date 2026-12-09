@@ -54,6 +54,8 @@ export interface ModeHandler {
   // Opcional: instante exacto (ms) del próximo plazo, ya con sus márgenes (relevos: la mesa que antes vence o el próximo
   // relevo por reloj). Si existe, match/index.ts lo usa tal cual en vez de «ahora + turnSeconds (+ margen del primer turno)».
   deadlineAt?(state: Obj): number | null;
-  // Opcional: el bot `userId` hace una acción (partidas contra bot de la cola, 0027). Solo el duelo lo tiene.
+  // Opcional: el bot `userId` hace una acción (partidas contra bot de la cola, 0027). El duelo, FFA y relevos lo tienen (coop usa piloto automático).
   botAct?(state: Obj, userId: string): Promise<StepResult>;
+  // Opcional (relevos): el siguiente bot que puede actuar y a qué hora (ms); sin él, el bot que tiene el turno (matches.turn_user).
+  botNext?(state: Obj): { user: string; at: number } | null;
 }

@@ -27,7 +27,7 @@
 import { HttpError, serveJson } from "../_shared/cors.ts";
 import { adminClient, authUser, requireUuid } from "../_shared/supa.ts";
 import { handlerFor } from "../_shared/modes.ts";
-import { botContextPlayer, botDue, botUser, scheduleBot } from "../_shared/bot.ts";
+import { botContextPlayer, botNext, botPersona, isBotId, scheduleBot } from "../_shared/bot.ts";
 import type { MatchRow, Obj, StepResult } from "../_shared/types.ts";
 import { VERSUS_INTRO_S } from "../_shared/intro.ts";
 
@@ -119,8 +119,9 @@ async function loadAndAdvance(matchId: string, bots = true): Promise<MatchRow> {
       }
       // turno del bot: actúa (antes que el plazo: si nadie consultó a tiempo, el bot no pierde el turno por ello;
       // le quedan al menos BOT_MIN_LEFT_S segundos para acabarlo, y su turno tiene un número acotado de acciones)
-      if (bots && handler.botAct && botDue(m)) {
-        const step = await handler.botAct(m.state, botUser(m)!);
+      const botWho = bots && handler.botAct ? botNext(m, handler) : null;
+      if (botWho) {
+        const step = await handler.botAct!(m.state, botWho);
         if (!step.ok || !step.state) {
           // no debería pasar (bot_act siempre tiene una salida); si pasa, el plazo del turno lo resolverá
           console.error("acción del bot fallida", m.mode, step.error, step.message);
@@ -129,7 +130,7 @@ async function loadAndAdvance(matchId: string, bots = true): Promise<MatchRow> {
         const keep = m.deadline ? new Date(m.deadline) : plus(handler.turnSeconds(step.state));
         const floor = plus(BOT_MIN_LEFT_S);
         await commit(m, step, step.finished ? null
-          : (step.newTurn ? plus(handler.turnSeconds(step.state)) : (keep.getTime() < floor.getTime() ? floor : keep)), botUser(m)!);
+          : (step.newTurn ? plus(handler.turnSeconds(step.state)) : (keep.getTime() < floor.getTime() ? floor : keep)), botWho);
         continue;
       }
       if (!m.finished && m.deadline && Date.parse(m.deadline) < Date.now()) {
@@ -195,7 +196,6 @@ async function matchContext(m: MatchRow): Promise<Obj> {
     db().from("stats_online").select("user_id, rating, wins, losses").in("user_id", ids),
   ]);
   const leagues = (Array.isArray(cfg.data?.value) ? cfg.data!.value : []) as Obj[];
-  const bot = botUser(m);
   const players = ((members.data ?? []) as Obj[]).map((mem) => {
     const p = ((profiles.data ?? []) as Obj[]).find((x) => x.id === mem.user_id) ?? {};
     const st = ((stats.data ?? []) as Obj[]).find((x) => x.user_id === mem.user_id) ?? {};
@@ -205,7 +205,8 @@ async function matchContext(m: MatchRow): Promise<Obj> {
              emblem_item: p.emblem_item ?? null, card_back_item: p.card_back_item ?? null, background_item: p.background_item ?? null,
              rating, wins: st.wins ?? 0, losses: st.losses ?? 0, league: leagueOf(rating, leagues) };
     // el bot se presenta con el personaje de esta partida, no con su cuenta interna
-    return bot && mem.user_id === bot ? botContextPlayer(base, m.bot as Obj, (r) => leagueOf(r, leagues)) : base;
+    const persona = isBotId(m, mem.user_id) ? botPersona(m, mem.user_id) : null;
+    return persona ? botContextPlayer(base, persona, (r) => leagueOf(r, leagues)) : base;
   });
   const r = (room.data ?? {}) as Obj;
   return { room: { id: r.id, code: r.code, mode: r.mode, rules: r.rules ?? {}, bet: r.bet ?? 0 }, players };
@@ -243,6 +244,13 @@ async function touchPresence(userId: string, roomId: string): Promise<boolean> {
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
+// ¿Hay un bot esperando su hora (`bot_at`)? Con turno de un solo jugador, si es el bot; en relevos (varias mesas a la vez,
+// sin turn_user) basta con que la partida tenga bots: el modo borra `bot_at` cuando ninguno tiene nada pendiente.
+function botWaits(p: Obj): boolean {
+  if (!p.bot || p.finished) return false;
+  return p.turn_user ? isBotId(p as MatchRow, String(p.turn_user)) : true;
+}
+
 // Espera (long-polling) a que otro cambie la partida, venza un plazo o le toque al bot. Devuelve la fila al terminar.
 async function waitForChange(matchId: string, userId: string, m: MatchRow, waitS: number): Promise<MatchRow> {
   const startVersion = m.version;
@@ -259,7 +267,7 @@ async function waitForChange(matchId: string, userId: string, m: MatchRow, waitS
     const dl = p.deadline ? Date.parse(String(p.deadline)) : NaN;
     if (Number.isFinite(dl)) wake = Math.min(wake, dl + 150);
     const botAt = p.bot_at ? Date.parse(String(p.bot_at)) : NaN;
-    if (p.turn_user && p.turn_user === botUser(p as MatchRow) && Number.isFinite(botAt)) wake = Math.min(wake, botAt + 50);
+    if (botWaits(p) && Number.isFinite(botAt)) wake = Math.min(wake, botAt + 50);
     await sleep(Math.max(100, wake - now));
     p = await peekMatch(matchId);
     if (p.finished) break;
@@ -269,8 +277,8 @@ async function waitForChange(matchId: string, userId: string, m: MatchRow, waitS
     // plazo vencido o turno del bot ya a su hora: se procesa aquí (lo guarda con actor "sys" o el bot) y se responde
     const t = Date.now();
     const dlNow = p.deadline ? Date.parse(String(p.deadline)) : NaN;
-    const fake = { bot: p.bot, finished: p.finished, turn_user: p.turn_user, state: { bot_at: p.bot_at } } as unknown as MatchRow;
-    if ((Number.isFinite(dlNow) && dlNow < t) || botDue(fake, t)) {
+    const botAtNow = p.bot_at ? Date.parse(String(p.bot_at)) : NaN;
+    if ((Number.isFinite(dlNow) && dlNow < t) || (botWaits(p) && Number.isFinite(botAtNow) && botAtNow <= t)) {
       const after = await loadAndAdvance(matchId);
       if (after.version !== p.version) return after;
     }

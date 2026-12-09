@@ -19,6 +19,8 @@ if rawget(_G, "love") == nil then
             timer = {getTime = function() return os.time() end}}
 end
 local FFA = require("logic.ffa")
+local K = require("data.content")
+local P = require("data.poker")
 
 local H = {}
 H.VERSION = 1
@@ -61,6 +63,27 @@ local function decodeState(stateJson)
     return S
 end
 
+-- Bots de relleno de la partida rápida (0048): spec {bot = true, level, deck = "auto", poker = "auto", mazo = {}}. Se completa
+-- con una baraja según el nivel (1: Mesa lunar; 2: las cuatro básicas; 3: también Velo del eclipse), como headless.lua.
+local BOT_DECKS = {{"starter"}, {"starter", "ember", "tide", "thorn"}, {"starter", "ember", "tide", "thorn", "eclipse"}}
+local function botSpec(sp)
+    local lvl = math.tointeger(tonumber(sp.level) or 2) or 2
+    if lvl < 1 then lvl = 1 elseif lvl > 3 then lvl = 3 end
+    sp.level = lvl
+    if not K.deckById[sp.deck] then
+        local pool = {}
+        for _, id in ipairs(BOT_DECKS[lvl]) do if K.deckById[id] and K.deckById[id].cards then pool[#pool + 1] = id end end
+        sp.deck = pool[math.random(math.max(1, #pool))] or "starter"
+    end
+    if not P.deckById[sp.poker] then sp.poker = "clasica" end
+    if type(sp.mazo) ~= "table" or #sp.mazo == 0 then
+        sp.mazo = {}
+        for _, id in ipairs(K.deckById[sp.deck].cards or {}) do sp.mazo[#sp.mazo + 1] = id end
+    end
+    return sp
+end
+H.botSpec = botSpec
+
 function H.new_match(inputJson)
     local ok, input = pcall(J.decode, inputJson)
     if not ok or type(input) ~= "table" then return J.encode({ok = false, error = "bad_input"}) end
@@ -68,6 +91,9 @@ function H.new_match(inputJson)
     local specs = input.specs or {}
     if #specs < 3 or #specs > 8 then return J.encode({ok = false, error = "need_3_to_8_players"}) end
     table.sort(specs, function(a, b) return (a.seat or 0) < (b.seat or 0) end)
+    for _, sp in ipairs(specs) do
+        if type(sp) == "table" and sp.bot then botSpec(sp) end
+    end
     local okn, S, evs = pcall(FFA.new, specs, input.rules or {})
     if not okn then return J.encode({ok = false, error = "init_failed", message = tostring(S)}) end
     local res = pack(S, evs, {ok = true, new_turn = true})
@@ -99,6 +125,79 @@ function H.view(stateJson, userId)
     local S = decodeState(stateJson)
     if not S then return J.encode({ok = false, error = "bad_state"}) end
     return J.encode({ok = true, view = FFA.copy(FFA.view(S, userId))})
+end
+
+-- Una acción del bot `userId` (partida rápida, 0048). Misma estrategia que el jugador de pruebas scripts/ffa-bots.lua: rival
+-- débil o al azar, baza de póker casi siempre, la carta más cara jugable al enemigo y fin de turno. Como mucho BOT_MAX_ACTIONS
+-- por turno (la memoria viaja en S.botmem). Responde igual que act, más `bot_action`.
+local BOT_MAX_ACTIONS = 14
+local function botPickFoe(S, a)
+    local best, bi
+    for i = 1, S.n do
+        if i ~= a and S.players[i].alive then
+            local score = -S.sides[i].hp + math.random() * 3
+            if not best or score > best then best, bi = score, i end
+        end
+    end
+    return bi
+end
+
+local function botChoose(S, a)
+    local uid = S.players[a].user_id
+    local foe = botPickFoe(S, a)
+    if not foe then return {type = "end_turn"} end
+    local foeId = foe          -- (número de jugador: la vista lo usa en by_foe)
+    local key = tostring(S.round or 0) .. ":" .. tostring(a)
+    local mem = S.botmem
+    if type(mem) ~= "table" or mem.k ~= key then mem = {k = key, n = 0, swaps = 0}; S.botmem = mem end
+    mem.n = mem.n + 1
+    if mem.n > BOT_MAX_ACTIONS then return {type = "end_turn", foe = foeId} end
+    local v = FFA.view(S, uid)
+    local o = v and v.options
+    if not o then return {type = "end_turn", foe = foeId} end
+    if o.poker and o.poker.canSwap and mem.swaps < 1 and math.random() < .3 then
+        mem.swaps = mem.swaps + 1
+        return {type = "poker_swap", idx = {1, 3}, foe = foeId}
+    end
+    if o.poker and o.poker.canPlay and not S.sides[a].poker.used and math.random() < .9 then
+        return {type = "poker_play", foe = foeId}
+    end
+    local plays = {}
+    for _, h in ipairs(o.hand or {}) do
+        if h.playable then
+            local list = h.targets or {}
+            for _, e in ipairs(h.by_foe or {}) do if e.foe == foeId then list = e.targets or {} end end
+            if #list > 0 then plays[#plays + 1] = {h = h, list = list} end
+        end
+    end
+    table.sort(plays, function(x, y) return (x.h.cost or 0) > (y.h.cost or 0) end)
+    if #plays > 0 and math.random() < .95 then
+        local p = plays[1]
+        local t = p.list[math.random(#p.list)]
+        for _, tt in ipairs(p.list) do if tt.hero == "e" then t = tt end end
+        return {type = "play", index = p.h.index, uid = p.h.uid, target = (not t.none) and t or nil, foe = foeId}
+    end
+    return {type = "end_turn", foe = foeId}
+end
+
+function H.bot_act(stateJson, userId)
+    local S = decodeState(stateJson)
+    if not S then return J.encode({ok = false, error = "bad_state"}) end
+    if S.over then return J.encode({ok = false, error = "match_over"}) end
+    local a
+    for i, p in ipairs(S.players) do if p.user_id == userId then a = i end end
+    if not a then return J.encode({ok = false, error = "not_a_player"}) end
+    if S.active ~= a then return J.encode({ok = false, error = "not_your_turn"}) end
+    local okc, action = pcall(botChoose, S, a)
+    if not okc or type(action) ~= "table" then action = {type = "end_turn"} end
+    local base = J.encode(S)
+    local out = J.decode(H.act(base, userId, J.encode(action)))
+    if not out.ok then
+        action = {type = "end_turn", foe = action.foe}
+        out = J.decode(H.act(base, userId, J.encode(action)))
+    end
+    out.bot_action = action
+    return J.encode(out)
 end
 
 -- segundos del turno actual (lo usa el servidor para calcular el plazo)

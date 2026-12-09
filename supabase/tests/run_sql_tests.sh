@@ -824,4 +824,6 @@ echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 bash supabase/tests/trueques_sql.sh || FAIL=$((FAIL+1))
 # pulso (0046): latido + amigos / invitaciones / trueques solo si cambian
 bash supabase/tests/pulse_sql.sh || FAIL=$((FAIL+1))
+# cola de grupo (0048): coop, relay y ffa con bots de relleno
+bash supabase/tests/cola_grupal_sql.sh || FAIL=$((FAIL+1))
 [ $FAIL -eq 0 ]

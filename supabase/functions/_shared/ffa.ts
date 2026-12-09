@@ -51,6 +51,12 @@ export const ffaHandler: ModeHandler = {
     return toStep(raw, state);
   },
 
+  // el bot de relleno de la partida rápida (0048) hace una acción con las reglas del juego (ffa_headless.lua: H.bot_act)
+  async botAct(state: Obj, userId: string): Promise<StepResult> {
+    const raw = JSON.parse(await callFfa("bot_act", JSON.stringify(state), userId));
+    return toStep(raw, state);
+  },
+
   async timeout(state: Obj): Promise<StepResult> {
     const raw = JSON.parse(await callFfa("timeout", JSON.stringify(state)));
     return toStep(raw, state);

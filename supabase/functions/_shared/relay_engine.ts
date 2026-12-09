@@ -42,9 +42,10 @@
 //    tras `version_mismatch` con la versión que devuelve el servidor.
 // deno-lint-ignore-file no-explicit-any
 import { VERSUS_INTRO_S } from "./intro.ts";
+import { botDelayMs } from "./bot.ts";
 import type { ModeHandler, Obj, StepEvent, StepResult } from "./types.ts";
 
-export type LuaCall = (fn: "new_match" | "act" | "timeout" | "view", ...args: string[]) => Promise<string>;
+export type LuaCall = (fn: "new_match" | "act" | "timeout" | "view" | "bot_act", ...args: string[]) => Promise<string>;
 
 export interface RelayDeps {
   lua: LuaCall;
@@ -77,6 +78,7 @@ interface RTable {
   open: boolean;                   // false = el duelo terminó (la mesa cayó)
   done: boolean;                   // cumplió los turnos de la ronda y espera a las demás
   turns: { p: number; e: number }; // turnos terminados por silla en esta ronda
+  bot_at?: number | null;          // ms: cuándo puede actuar el bot que tiene el turno en esta mesa (partida rápida, 0048)
   pending_end?: Side | null;       // terminó su turno y el rival tiene abierta la ventana de instantáneos (aún no cuenta)
   deadline: number | null;         // ms (reloj del turno de la mesa)
   turn_since?: number;             // ms: desde cuándo se espera a la silla que tiene el turno (inactividad por relevo)
@@ -107,6 +109,8 @@ interface RState {
   rot_s?: number;                  // relevo por reloj: segundos entre giros (0 o ausente = relevo clásico por turnos)
   rot_at?: number | null;          // ms del próximo giro (relevo por reloj)
   relevo?: number;                 // giros hechos + 1 (ausente en estados antiguos: vale `round`)
+  bots?: string[];                 // bots de relleno de la partida rápida (0048): juegan solos, una acción por consulta
+  bot_at?: string | null;          // ISO: la hora más próxima a la que algún bot puede actuar (para el long-polling)
   acted?: Record<string, number>;  // quién ha actuado en este relevo
   over: boolean;
   winner_team: 0 | 1 | 2;
@@ -466,7 +470,25 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
     if (out.new_turn || ended || actionType === "end_turn") setDeadline(s, t);
   }
 
+  // Bots de relleno: en cada mesa abierta donde le toque a un bot se apunta cuándo puede actuar (con retardo como en el duelo);
+  // donde no, se borra. `s.bot_at` = la más próxima (el long-polling despierta entonces).
+  function scheduleBots(s: RState): void {
+    if (!s.bots || s.bots.length === 0) return;
+    let min = Infinity;
+    for (const t of s.tables) {
+      const who = t.open && !t.done && !s.over ? userOf(t, awaitedSide(t)) : null;
+      if (!who || !s.bots.includes(who)) { t.bot_at = null; continue; }
+      if (t.bot_at == null) {
+        const first = !t.turns || (t.turns.p + t.turns.e === 0 && s.round === 1 && relevoOf(s) === 1);
+        t.bot_at = deps.now() + botDelayMs(first ? "first" : t.pub?.react ? "react" : "step", deps.random);
+      }
+      min = Math.min(min, t.bot_at);
+    }
+    s.bot_at = Number.isFinite(min) ? new Date(min).toISOString() : null;
+  }
+
   function stepResult(s: RState, events: StepEvent[]): StepResult {
+    scheduleBots(s);
     if (events.length > MAX_EVENTS_PER_STEP) events.length = MAX_EVENTS_PER_STEP;
     const res: StepResult = { ok: true, state: s as unknown as Obj, events, turnUser: null, newTurn: true, finished: s.over };
     if (s.over) {
@@ -535,6 +557,7 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
         names, rings: [t1.map((x) => String(x.user_id)), t2.map((x) => String(x.user_id))],
         tables: [], round: 1, round_wins: [0, 0], last_closed_team: 0, afk: {}, rotation_log: null,
         rot_s: rotSeconds(rules), rot_at: null, relevo: 1, acted: {},
+        bots: specs.filter((x) => x.bot).map((x) => String(x.user_id)),
         over: false, winner_team: 0, result: null,
       };
       if (timed(s)) s.rot_at = deps.now() + (FIRST_GRACE_S + (s.rot_s ?? ROT_DEFAULT_S)) * 1000;
@@ -589,6 +612,40 @@ export function createRelayHandler(deps: RelayDeps): ModeHandler & { engine: tru
       await applyOutcome(s, t, seat.side, type, out, events);
       await settle(s, events);
       return stepResult(s, events);
+    },
+
+    // Bots de relleno (0048): el siguiente que puede actuar (el de la mesa con la hora más temprana) y a qué hora.
+    botNext(state: Obj): { user: string; at: number } | null {
+      const s = state as unknown as RState;
+      if (s.over || !s.bots || s.bots.length === 0) return null;
+      let best: { user: string; at: number } | null = null;
+      for (const t of s.tables) {
+        if (!t.open || t.done) continue;
+        const who = userOf(t, awaitedSide(t));
+        if (!s.bots.includes(who)) continue;
+        const at = typeof t.bot_at === "number" ? t.bot_at : 0;
+        if (!best || at < best.at) best = { user: who, at };
+      }
+      return best;
+    },
+
+    // Una acción del bot `userId` en la mesa donde ahora le toca (headless.lua: bot_act).
+    async botAct(state: Obj, userId: string): Promise<StepResult> {
+      const s = structuredClone(state) as unknown as RState;
+      if (s.over) return fail("match_over");
+      const seat = seating(s).get(userId);
+      if (!seat || seat.table === null) return fail("not_seated");
+      const t = s.tables[seat.table];
+      if (!t.open || t.done || awaitedSide(t) !== seat.side) return fail("not_your_turn");
+      const out = parse(await deps.lua("bot_act", JSON.stringify(t.duel), userId));
+      if (!out.ok) return fail(String(out.error ?? "bot_failed"), out.message);
+      s.afk[userId] = 0;
+      t.bot_at = null;
+      const events: StepEvent[] = [];
+      await applyOutcome(s, t, seat.side, String(out.bot_action?.type ?? "end_turn"), out, events);
+      await settle(s, events);
+      const res = stepResult(s, events);
+      return res;
     },
 
     async timeout(state: Obj): Promise<StepResult> {

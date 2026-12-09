@@ -28,10 +28,39 @@ export function botUser(m: Pick<MatchRow, "bot">): string | null {
   return typeof id === "string" && id.length > 0 ? id : null;
 }
 
+// Partidas de grupo con bots de relleno (migración 0048): matches.bot = {group: true, bots: [personaje, ...]}.
+export function botPersonas(m: Pick<MatchRow, "bot">): Obj[] {
+  const list = m.bot && typeof m.bot === "object" ? (m.bot as Obj).bots : null;
+  return Array.isArray(list) ? (list as Obj[]).filter((x) => x && typeof x.user_id === "string") : [];
+}
+
+// ¿Es este usuario un bot de la partida (el del duelo o uno de los de grupo)?
+export function isBotId(m: Pick<MatchRow, "bot">, userId: string | null | undefined): boolean {
+  if (!userId) return false;
+  if (botUser(m) === userId) return true;
+  return botPersonas(m).some((b) => b.user_id === userId);
+}
+
+// Personaje del bot `userId` (el único del duelo, o el suyo en una partida de grupo).
+export function botPersona(m: Pick<MatchRow, "bot">, userId: string): Obj | null {
+  if (botUser(m) === userId) return m.bot as Obj;
+  return botPersonas(m).find((b) => b.user_id === userId) ?? null;
+}
+
 // ¿Le toca al bot de esta partida?
 export function isBotTurn(m: MatchRow): boolean {
-  const bot = botUser(m);
-  return !!bot && !m.finished && m.state?.init !== false && m.turn_user === bot;
+  return !m.finished && m.state?.init !== false && isBotId(m, m.turn_user);
+}
+
+// Quién actúa ahora entre los bots (y a qué hora puede): el modo lo dice con `botNext` (relevos: varias mesas a la vez); si no,
+// el bot que tiene el turno. null = ninguno.
+export function botNext(m: MatchRow, handler: { botNext?(state: Obj): { user: string; at: number } | null }, now: number = Date.now()): string | null {
+  if (m.finished || m.state?.init === false || !m.bot) return null;
+  if (handler.botNext) {
+    const x = handler.botNext(m.state);
+    return x && x.at <= now ? x.user : null;
+  }
+  return botDue(m, now) ? m.turn_user : null;
 }
 
 // ¿Puede el bot hacer ya su siguiente acción?
@@ -43,8 +72,7 @@ export function botDue(m: MatchRow, now: number = Date.now()): boolean {
 
 // Antes de guardar un paso: si el turno queda en manos del bot, se apunta cuándo puede actuar (en el propio estado).
 export function scheduleBot(m: MatchRow, step: StepResult, now: number = Date.now(), rnd: () => number = Math.random): void {
-  const bot = botUser(m);
-  if (!bot || !step.state || step.finished || step.turnUser !== bot) return;
+  if (!m.bot || !step.state || step.finished || !isBotId(m, step.turnUser)) return;
   let kind: BotDelayKind = "step";
   if (m.state?.init === false) kind = "first";
   else if (step.state.react && step.newTurn) kind = "react";
