@@ -223,6 +223,84 @@ for g = 1, games do
     stats.games = stats.games + 1
 end
 
+-- Juego optimista (cliente nuevo): la vista trae `uid` (último identificador de carta) y, por lado, `sim` (cartas y
+-- hechizos jugados este turno, maná máximo extra; `rs` solo en el tuyo). Con eso, las reglas del juego aplicadas a lo que
+-- ve el jugador predicen exactamente los eventos de sus jugadas que no roban ni tiran dados.
+do
+    local F = require("logic.fight")
+    math.randomseed(7)
+    local res = J.decode(H.new_match(J.encode({specs = {spec(U1, "starter", "clasica", 1), spec(U2, "ember", "clasica", 2)}, rules = {best_of = 1}})))
+    local state = res.state
+    local checked, same = 0, 0
+    for _ = 1, 60 do
+        local who = res.turn_user or state.players[state.f.active].user_id
+        local v = J.decode(H.view(J.encode(state), who)).view
+        assert(type(v.uid) == "number", "vista sin uid")
+        local mine, foe = v.sides[v.you], v.sides[v.you == "p" and "e" or "p"]
+        assert(type(mine.sim) == "table" and type(mine.sim.rs) == "table", "sim propio")
+        assert(type(foe.sim) == "table" and foe.sim.rs == nil, "sim del rival sin rs")
+        local act = {type = "end_turn"}
+        if v.options and not v.react then
+            for _, o in ipairs(v.options.hand) do
+                if o.playable and o.targets[1] then
+                    local t = o.targets[1]
+                    act = {type = "play", index = o.index, uid = o.uid, target = (not t.none) and t or nil}
+                    break
+                end
+            end
+        elseif v.react then act = {type = "react_pass"} end
+        if act.type == "play" then
+            -- tablero como lo reconstruye el cliente (sin mazo ni mano del rival)
+            local function side(sv, own)
+                local s = {key = sv.key, hp = sv.hp, max = sv.max, shield = sv.shield, mana = sv.mana, cap = sv.cap, turns = sv.turns,
+                    lanes = {}, artifacts = sv.artifacts or {}, rule = sv.rule or {}, mods = sv.mods, deck = own and sv.deck or {},
+                    discard = own and sv.discard or {}, hand = own and sv.hand or {},
+                    poker = {hand = own and sv.poker.hand or {}, deck = {}, discard = {}, used = sv.poker.used, swapsLeft = sv.poker.swapsLeft,
+                             bonus = sv.poker.bonus, played = sv.poker.played, streak = sv.poker.streak},
+                    playsThisTurn = sv.sim.plays, spellsThisTurn = sv.sim.spells, capBonus = sv.sim.capBonus, rs = sv.sim.rs or {}}
+                if not own then for i = 1, sv.handCount do s.hand[i] = {uid = -i, id = "back"} end end
+                for k, u in pairs(sv.lanes) do if type(u) == "table" then s.lanes[tonumber(k)] = u end end
+                return s
+            end
+            local g = {uid = v.uid, round = v.round, active = v.active, first = v.first, enemyId = "pvp"}
+            g[v.you] = side(mine, true)
+            g[v.you == "p" and "e" or "p"] = side(foe, false)
+            local pred, risky = {}, false
+            local rnd = F.random
+            F.random = function(a, b) risky = true; if a == nil then return .5 end; return b and a or 1 end
+            F.setEnv({emit = function(k, d)
+                if k == "draw" or k == "reshuffle" or k == "hand_swap" or k == "outcome" then risky = true end
+                pred[#pred + 1] = k .. ":" .. tostring(d.lane) .. ":" .. tostring(d.n)
+            end, wait = function() end})
+            local okp = pcall(F.play, g, g[v.you], act.index, act.target)
+            F.random = rnd
+            local out = J.decode(H.act(J.encode(state), who, J.encode(act)))   -- (vuelve a poner el entorno del servidor)
+            if okp and not risky and not g.outcome then
+                local got = {}
+                for _, ev in ipairs(out.events) do
+                    if ev.kind ~= "wait" and ev.kind ~= "priv" and not (ev.for_side and ev.for_side ~= v.you) then
+                        got[#got + 1] = ev.kind .. ":" .. tostring(ev.data.lane) .. ":" .. tostring(ev.data.n)
+                    end
+                end
+                checked = checked + 1
+                local ok = #got >= #pred
+                for i = 1, #pred do if pred[i] ~= got[i] then ok = false end end
+                if ok and out.view.uid == g.uid then same = same + 1
+                else print("predicción distinta: " .. table.concat(pred, " ") .. " | " .. table.concat(got, " ")) end
+            end
+            if not out.ok then break end
+            state, res = out.state, out
+        else
+            local out = J.decode(H.act(J.encode(state), who, J.encode(act)))
+            if not out.ok then break end
+            state, res = out.state, out
+        end
+        if res.finished then break end
+    end
+    print(string.format("juego optimista: %d jugadas predecibles, %d idénticas al servidor", checked, same))
+    assert(checked > 0 and same == checked, "la predicción del cliente no coincide con el servidor")
+end
+
 -- tiempo agotado: 3 seguidos = derrota
 do
     math.randomseed(99)

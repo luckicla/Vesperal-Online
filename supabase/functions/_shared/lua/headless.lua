@@ -304,6 +304,11 @@ local function sideView(f, key, viewer)
         local u = F.undoTop(f, s)
         v.undo = u and {uid = u.uid, kind = u.kind, lane = u.lane} or false
     end
+    -- contadores del motor que no se ven en la mesa (cartas y hechizos jugados este turno, maná máximo extra y, solo los
+    -- tuyos, los de tus reliquias): el cliente nuevo los usa para predecir tus jugadas con las mismas reglas (juego
+    -- optimista); uno viejo los ignora. Son públicos (se deducen de los eventos), salvo `rs`, que solo ve su dueño.
+    v.sim = {plays = s.playsThisTurn or 0, spells = s.spellsThisTurn or 0, capBonus = s.capBonus or 0,
+             rs = mine and (copy(s.rs) or {}) or nil}
     if mine then
         v.hand = copy(s.hand)
         v.deck = sortedCards(s.deck)
@@ -329,6 +334,7 @@ local function view(state, user_id)
         players = {p = {user_id = state.players.p.user_id, deck = state.specs.p.deck, poker = state.specs.p.poker},
                    e = {user_id = state.players.e.user_id, deck = state.specs.e.deck, poker = state.specs.e.poker}},
         series = copy(state.series), round = f.round, active = f.active, first = f.first, outcome = f.outcome,
+        uid = f.uid,      -- último identificador de carta usado (las fichas nuevas que cree tu jugada predicha tendrán los mismos)
         turn = awaited(state), react = state.react and {side = state.react.side, ender = state.react.ender} or nil,
         timeouts = copy(state.timeouts),
         winner_user = state.winner_user, result = copy(state.result),

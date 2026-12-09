@@ -14,7 +14,7 @@
 //   {type:"surrender"}                    rendirse (vale aunque no sea tu turno)
 //   {type:"react_pass"}                   no responder en la ventana de instantáneos del turno rival
 // poll con since = -1: solo resincroniza (sin eventos): devuelve last_seq y la vista (para reconectar sin repetir la partida).
-// Long-polling (0046, para gastar menos peticiones): poll con `wait` (s, máx. 25) y `version` (la que ya ve el cliente) no
+// Long-polling (0046, para gastar menos peticiones): poll con `wait` (s, máx. 45; antes 25) y `version` (la que ya ve el cliente) no
 // responde enseguida si nada ha cambiado: espera hasta que OTRO (rival, compañero, bot o plazo vencido) cambie la partida,
 // hasta el próximo plazo o hasta `wait` s. Los cambios del propio jugador no lo despiertan (ya los recibe en la respuesta
 // de su `act`): cada guardado apunta quién lo hizo en `state._c` ({actor: n}). Toda respuesta de poll lleva `lp: true`
@@ -35,7 +35,7 @@ const MAX_EVENTS_PER_POLL = 800;
 const FIRST_TURN_GRACE_S = 20 + VERSUS_INTRO_S;   // margen extra en el primer turno (carga de la pantalla + presentación «VS»)
 const MAX_TIMEOUT_STEPS = 6;         // plazos vencidos que se procesan de una vez
 const BOT_MIN_LEFT_S = 15;           // margen mínimo que le queda al bot para terminar su turno tras cada acción
-const LP_MAX_S = 25;                 // espera máxima de un poll con `wait` (long-polling)
+const LP_MAX_S = 45;                 // espera máxima de un poll con `wait` (long-polling; antes 25: los clientes nuevos piden 45)
 const LP_STEP_MS = Number(Deno.env.get("MATCH_LP_STEP_MS") ?? "") || 600;   // cada cuánto se mira si la partida cambió
 
 const db = () => adminClient();
