@@ -818,6 +818,16 @@ q -c "update wallets set gold = 5000 where user_id = '$A'" >/dev/null
 ok "0040: la baraja de póker se compra en el Bazar" "poker_deck:sangre" "$(as $A "select buy_item('poker_deck:sangre')->>'item';")"
 ok "0040: lote con algo retirado no se vende" "not_available" "$(srv "insert into shop_items(id, kind, price, data) values ('bundle:prueba_mazos', 'bundle', 100, '{\"name\": \"x\", \"rarity\": 1, \"items\": [\"deck:ember\", \"title:cartomante\"]}')" >/dev/null; as $A "select buy_offer('bundle:prueba_mazos', null);")"
 srv "delete from shop_items where id = 'bundle:prueba_mazos'" >/dev/null
+# --- 0050: ampliación de «Ecos del Abismo» (12 cartas nuevas, solo en el Sobre del Abismo)
+ABN="'s1_34','s1_35','s1_36','s2_34','s2_35','s2_36','s3_33','s3_34','s3_35','s3_36','s4_35','s4_36'"
+ok "0050: cartas nuevas del Abismo en el catálogo" "12" "$(srv "select count(*) from card_catalog where id in ($ABN) and set_id = 'abismo' and collectible")"
+ok "0050: la colección del Abismo tiene 24 cartas" "24" "$(srv "select count(*) from card_catalog where set_id = 'abismo'")"
+ok "0050: rarezas de las nuevas (1,2,3,4)" "4|4|2|2" "$(srv "select string_agg(n::text, '|' order by r) from (select rarity r, count(*) n from card_catalog where id in ($ABN) group by rarity) x")"
+ok "0050: las cuatro Casas" "3|3|4|2" "$(srv "select string_agg(n::text, '|' order by s) from (select suit s, count(*) n from card_catalog where id in ($ABN) group by suit) x")"
+ok "0050: la migración se puede repetir" "12" "$(q -f supabase/migrations/0050_abismo_ampliacion.sql >/dev/null 2>&1; srv "select count(*) from card_catalog where id in ($ABN) and set_id = 'abismo'")"
+ok "0050: las nuevas salen en el Sobre del Abismo" "t" "$(q -c "update wallets set gold = 99999 where user_id = '$B'" >/dev/null; as $B "do \$\$ begin for i in 1..60 loop perform buy_pack('abismo'); end loop; end \$\$; select exists (select 1 from collections where user_id = '$B' and card_id in ($ABN));")"
+ok "0050: abismo: sigue sacando solo cartas de la colección" "0" "$(as $B "select count(*) from jsonb_array_elements(buy_pack('abismo')->'cards') c join card_catalog k on k.id = c->>'id' where coalesce(k.set_id, '') <> 'abismo';")"
+ok "0050: las nuevas no salen en otros sobres (vela)" "0" "$(as $D "select 1;" >/dev/null; q -c "update wallets set gold = 99999 where user_id = '$D'" >/dev/null; as $D "do \$\$ begin for i in 1..40 loop perform buy_pack('vela'); end loop; end \$\$; select count(*) from collections where user_id = '$D' and card_id in ($ABN);")"
 
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 # trueques (0038) e invitaciones después de una partida (0039): su propia base
