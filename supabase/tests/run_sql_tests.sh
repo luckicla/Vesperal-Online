@@ -829,6 +829,25 @@ ok "0050: las nuevas salen en el Sobre del Abismo" "t" "$(q -c "update wallets s
 ok "0050: abismo: sigue sacando solo cartas de la colección" "0" "$(as $B "select count(*) from jsonb_array_elements(buy_pack('abismo')->'cards') c join card_catalog k on k.id = c->>'id' where coalesce(k.set_id, '') <> 'abismo';")"
 ok "0050: las nuevas no salen en otros sobres (vela)" "0" "$(as $D "select 1;" >/dev/null; q -c "update wallets set gold = 99999 where user_id = '$D'" >/dev/null; as $D "do \$\$ begin for i in 1..40 loop perform buy_pack('vela'); end loop; end \$\$; select count(*) from collections where user_id = '$D' and card_id in ($ABN);")"
 
+# --- 0051: refuerzos, parejas, equipos y artefactos (78 cartas nuevas del set base, salen en los sobres normales)
+RFN="id ~ '^(s[123]_(4[4-9]|5[0-9]|6[0-7])|s4_10[2-7])\$'"
+ok "0051: las 78 cartas nuevas en el catálogo (set base, coleccionables)" "78" "$(srv "select count(*) from card_catalog where $RFN and set_id is null and collectible")"
+ok "0051: ninguna destacada ni full art" "0" "$(srv "select count(*) from card_catalog where $RFN and (is_foil or is_full)")"
+ok "0051: el catálogo sube de 191 a 269" "269" "$(srv "select count(*) from card_catalog")"
+ok "0051: el set base sube a 245 cartas" "245" "$(srv "select count(*) from card_catalog where set_id is null")"
+ok "0051: rarezas de las nuevas (1,2,3,4)" "39|26|10|3" "$(srv "select string_agg(n::text, '|' order by r) from (select rarity r, count(*) n from card_catalog where $RFN group by rarity) x")"
+ok "0051: las cuatro Casas (24,24,24,6)" "24|24|24|6" "$(srv "select string_agg(n::text, '|' order by s) from (select suit s, count(*) n from card_catalog where $RFN group by suit) x")"
+ok "0051: tipos (artifact,equip,reinforce,spell,unit)" "10|20|23|14|11" "$(srv "select string_agg(n::text, '|' order by t) from (select type t, count(*) n from card_catalog where $RFN group by type) x")"
+ok "0051: ids concretos y límites (s1_44, s3_67, s4_102, s4_107; s1_68 y s4_108 no existen)" "s1_44|s3_67|s4_107|0" "$(srv "select (select id from card_catalog where id = 's1_44') || '|' || (select id from card_catalog where id = 's3_67') || '|' || (select id from card_catalog where id = 's4_107') || '|' || (select count(*) from card_catalog where id in ('s1_68', 's4_108'))")"
+ok "0051: la migración se puede repetir" "78" "$(q -f supabase/migrations/0051_refuerzos_parejas.sql >/dev/null 2>&1; srv "select count(*) from card_catalog where $RFN and set_id is null and collectible")"
+ok "0051: lo anterior no cambia (Abismo sigue en 24)" "24" "$(srv "select count(*) from card_catalog where set_id = 'abismo'")"
+ok "0051: las nuevas salen en el sobre de la vela" "t" "$(q -c "update wallets set gold = 99999 where user_id = '$D'" >/dev/null; as $D "do \$\$ begin for i in 1..80 loop perform buy_pack('vela'); end loop; end \$\$; select exists (select 1 from collections k join card_catalog c on c.id = k.card_id where k.user_id = '$D' and c.$RFN);")"
+ok "0051: vela: sigue sacando solo cartas del set base" "0" "$(as $D "select count(*) from jsonb_array_elements(buy_pack('vela')->'cards') c join card_catalog k on k.id = c->>'id' where k.set_id is not null;")"
+ok "0051: el sobre de la forja saca equipos/artefactos nuevos" "t" "$(q -c "update wallets set gold = 99999 where user_id = '$C'" >/dev/null; as $C "do \$\$ begin for i in 1..60 loop perform buy_pack('forja'); end loop; end \$\$; select exists (select 1 from collections k join card_catalog c on c.id = k.card_id where k.user_id = '$C' and c.$RFN and c.type in ('equip', 'artifact'));")"
+ok "0051: las nuevas no salen en el Sobre del Abismo" "0" "$(q -c "update wallets set gold = 99999 where user_id = '$A'" >/dev/null; as $A "create temp table _abn51 as select (c->>'id') id from generate_series(1, 40) g, lateral jsonb_array_elements(buy_pack('abismo')->'cards') c; select count(*) from _abn51 where id in (select id from card_catalog where $RFN);")"
+ok "0051: una común nueva vale 3 copias de serie en mazos online" "3" "$(srv "select _mazo_copies_allowed('$B', 's1_48')")"
+ok "0051: una rara nueva no vale copias de serie (sin colección)" "0" "$(srv "select _mazo_copies_allowed('99999999-9999-9999-9999-999999999999', 's1_58')")"
+
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 # trueques (0038) e invitaciones después de una partida (0039): su propia base
 bash supabase/tests/trueques_sql.sh || FAIL=$((FAIL+1))
