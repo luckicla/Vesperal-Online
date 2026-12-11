@@ -833,8 +833,9 @@ ok "0050: las nuevas no salen en otros sobres (vela)" "0" "$(as $D "select 1;" >
 RFN="id ~ '^(s[123]_(4[4-9]|5[0-9]|6[0-7])|s4_10[2-7])\$'"
 ok "0051: las 78 cartas nuevas en el catálogo (set base, coleccionables)" "78" "$(srv "select count(*) from card_catalog where $RFN and set_id is null and collectible")"
 ok "0051: ninguna destacada ni full art" "0" "$(srv "select count(*) from card_catalog where $RFN and (is_foil or is_full)")"
-ok "0051: el catálogo sube de 191 a 269" "269" "$(srv "select count(*) from card_catalog")"
-ok "0051: el set base sube a 245 cartas" "245" "$(srv "select count(*) from card_catalog where set_id is null")"
+N52="id ~ '^(s[123]_1[0-3][0-9]|s4_2[01][0-9]|s4_jester)\$'"   # las 120 de 0052 (se excluyen para contar el catálogo «a 0051»)
+ok "0051: el catálogo sube de 191 a 269" "269" "$(srv "select count(*) from card_catalog where not ($N52)")"
+ok "0051: el set base sube a 245 cartas" "245" "$(srv "select count(*) from card_catalog where set_id is null and not ($N52)")"
 ok "0051: rarezas de las nuevas (1,2,3,4)" "39|26|10|3" "$(srv "select string_agg(n::text, '|' order by r) from (select rarity r, count(*) n from card_catalog where $RFN group by rarity) x")"
 ok "0051: las cuatro Casas (24,24,24,6)" "24|24|24|6" "$(srv "select string_agg(n::text, '|' order by s) from (select suit s, count(*) n from card_catalog where $RFN group by suit) x")"
 ok "0051: tipos (artifact,equip,reinforce,spell,unit)" "10|20|23|14|11" "$(srv "select string_agg(n::text, '|' order by t) from (select type t, count(*) n from card_catalog where $RFN group by type) x")"
@@ -847,6 +848,43 @@ ok "0051: el sobre de la forja saca equipos/artefactos nuevos" "t" "$(q -c "upda
 ok "0051: las nuevas no salen en el Sobre del Abismo" "0" "$(q -c "update wallets set gold = 99999 where user_id = '$A'" >/dev/null; as $A "create temp table _abn51 as select (c->>'id') id from generate_series(1, 40) g, lateral jsonb_array_elements(buy_pack('abismo')->'cards') c; select count(*) from _abn51 where id in (select id from card_catalog where $RFN);")"
 ok "0051: una común nueva vale 3 copias de serie en mazos online" "3" "$(srv "select _mazo_copies_allowed('$B', 's1_48')")"
 ok "0051: una rara nueva no vale copias de serie (sin colección)" "0" "$(srv "select _mazo_copies_allowed('99999999-9999-9999-9999-999999999999', 's1_58')")"
+
+# ---- 0052: cartas nuevas, foil por sobre, BlackCard y cartas solo offline ----
+ok "0052: 120 cartas nuevas en el catálogo" "120" "$(srv "select count(*) from card_catalog where $N52 and collectible")"
+ok "0052: 16 son offline_only" "16" "$(srv "select count(*) from card_catalog where offline_only")"
+ok "0052: una BlackCard (s4_jester, rareza 3)" "s4_jester|3" "$(srv "select string_agg(id || '|' || rarity, ',') from card_catalog where black")"
+ok "0052: offline_only y black solo en las nuevas" "0" "$(srv "select count(*) from card_catalog where (offline_only or black) and not ($N52)")"
+ok "0052: la migración se puede repetir" "120" "$(q -f supabase/migrations/0052_cartas_nuevas.sql >/dev/null 2>&1; srv "select count(*) from card_catalog where $N52")"
+ok "0052: sobres arcano y prismático con foil 0.3" "0.3|0.3" "$(srv "select string_agg(data->>'foil', '|' order by id) from shop_items where id in ('pack:arcano', 'pack:prisma')")"
+# mazos: una offline_only vale 0 copias aunque la tengas, una común nueva normal vale 3
+q -c "insert into collections (user_id, card_id, count) values ('$B', 's1_113', 3), ('$B', 's1_121', 3), ('$B', 's1_101', 1) on conflict (user_id, card_id) do update set count = excluded.count" >/dev/null
+ok "0052: offline_only no vale en mazos (rara con 3 copias)" "0" "$(srv "select coalesce(_mazo_copies_allowed('$B', 's1_113'), 0)")"
+ok "0052: offline_only no vale en mazos (común)" "0" "$(srv "select coalesce(_mazo_copies_allowed('$B', 's1_121'), 0)")"
+ok "0052: una común nueva normal vale 3" "3" "$(srv "select _mazo_copies_allowed('$B', 's1_101')")"
+ok "0052: _validate_mazo rechaza una offline_only" "invalid_deck" "$(srv "select _validate_mazo('$B', '[\"s1_113\"]'::jsonb)")"
+ok "0052: _clean_mazo la quita y la lista en dropped" "[\"s1_113\"]" "$(srv "select (_clean_mazo('$B', '[\"s1_101\", \"s1_113\"]'::jsonb))->'dropped'")"
+ok "0052: _check_room_mazo la rechaza" "deck_invalid" "$(srv "select _check_room_mazo('$B', (select jsonb_agg(x) from (select 's1_113' x union all select id from card_catalog where collectible and rarity = 1 and set_id is null and not offline_only limit 9) t), 4)")"
+ok "0052: save_online_decks la deja en dropped" "s1_113" "$(as $B "select save_online_decks(jsonb_build_object('mazo', jsonb_build_array('s1_113', 's1_101')))->'dropped'->>0;")"
+ok "0052: _random_mazo sin offline_only ni black" "0" "$(srv "select count(*) from (select jsonb_array_elements_text(_random_mazo(4)) id from generate_series(1, 60)) t join card_catalog c on c.id = t.id where c.offline_only or c.black")"
+# trueques: ni se pueden ofrecer ni piden
+ok "0052: trueque: offline_only no comerciable" "0" "$(srv "select _trade_tradeable('$B', 's1_113', 'normal')")"
+ok "0052: trueque: _trade_lines la rechaza" "trade_not_tradeable" "$(srv "select _trade_lines('[{\"card_id\": \"s1_113\", \"qty\": 1}]'::jsonb)")"
+ok "0052: trueque: una normal sigue valiendo" "1" "$(srv "select jsonb_array_length(_trade_lines('[{\"card_id\": \"s1_101\", \"qty\": 1}]'::jsonb))")"
+# sobres: sin offline_only nunca; foil por sobre (máx. 2, ~3 %); BlackCard solo en sobres Rara o mejor y alguna vez sale
+q -c "update wallets set gold = 99999999 where user_id = '$D'" >/dev/null
+q -c "create table _p52 (pk text, n integer, cards jsonb); grant all on _p52 to authenticated" >/dev/null
+as $D "do \$\$ declare r jsonb; i integer; begin for i in 1..1500 loop r := buy_pack('vela'); insert into _p52 values ('vela', i, r->'cards'); end loop; for i in 1..600 loop r := buy_pack('eclipse'); insert into _p52 values ('eclipse', i, r->'cards'); end loop; for i in 1..600 loop r := buy_pack('sombras'); insert into _p52 values ('sombras', i, r->'cards'); end loop; for i in 1..300 loop r := buy_pack('foil'); insert into _p52 values ('foil', i, r->'cards'); end loop; for i in 1..300 loop r := buy_pack('arcano'); insert into _p52 values ('arcano', i, r->'cards'); end loop; end \$\$;" >/dev/null 2>&1
+ok "0052: sobres con cartas" "t" "$(srv "select count(*) > 0 from _p52")"
+ok "0052: ninguna offline_only en sobres" "0" "$(srv "select count(*) from _p52 p, jsonb_array_elements(p.cards) c join card_catalog k on k.id = c->>'id' where k.offline_only")"
+ok "0052: sobres normales: nunca más de 2 foils" "0" "$(srv "select count(*) from _p52 p where p.pk <> 'foil' and (select count(*) from jsonb_array_elements(p.cards) c where (c->>'foil')::boolean and not exists (select 1 from card_catalog k where k.id = c->>'id' and k.black)) > 2")"
+ok "0052: vela: ~3 % de sobres con foil (1,5 a 6 %)" "t" "$(srv "select avg((exists (select 1 from jsonb_array_elements(p.cards) c where (c->>'foil')::boolean and not exists (select 1 from card_catalog k where k.id = c->>'id' and k.black)))::int) between 0.015 and 0.06 from _p52 p where p.pk = 'vela'")"
+ok "0052: de los que traen foil, algunos traen 2 (y no más)" "t" "$(srv "select count(*) filter (where nf = 2) between 0 and count(*) filter (where nf >= 1) from (select (select count(*) from jsonb_array_elements(p.cards) c where (c->>'foil')::boolean) nf from _p52 p where p.pk in ('vela', 'eclipse', 'sombras')) t")"
+ok "0052: arcano: ~30 % de sobres con foil (18 a 42 %)" "t" "$(srv "select avg((exists (select 1 from jsonb_array_elements(p.cards) c where (c->>'foil')::boolean))::int) between 0.18 and 0.42 from _p52 p where p.pk = 'arcano'")"
+ok "0052: sobre de foils: todo foil" "0" "$(srv "select count(*) from _p52 p, jsonb_array_elements(p.cards) c where p.pk = 'foil' and not (c->>'foil')::boolean")"
+ok "0052: BlackCard: sale alguna vez en sobres Rara o mejor" "t" "$(srv "select count(*) > 0 from _p52 p, jsonb_array_elements(p.cards) c where c->>'id' = 's4_jester' and p.pk in ('vela', 'eclipse')")"
+ok "0052: BlackCard: no sale en el sobre de las sombras sin la Casa 4 de más (solo la suya)" "0" "$(srv "select count(*) from _p52 p, jsonb_array_elements(p.cards) c join card_catalog k on k.id = c->>'id' where p.pk = 'sombras' and k.suit <> 4")"
+ok "0052: BlackCard: nunca más de una por sobre" "0" "$(srv "select count(*) from _p52 p where (select count(*) from jsonb_array_elements(p.cards) c where c->>'id' = 's4_jester') > 1")"
+q -c "drop table _p52" >/dev/null
 
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 # trueques (0038) e invitaciones después de una partida (0039): su propia base

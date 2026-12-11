@@ -47,15 +47,16 @@ end
 local function catalog()
     local rows = {}
     for _, c in ipairs(C.list) do
-        rows[#rows + 1] = string.format("  (%s, %s, %s, %d, %d, %s, %d, %s, %s, true)",
+        rows[#rows + 1] = string.format("  (%s, %s, %s, %d, %d, %s, %d, %s, %s, true, %s, %s)",
             q(c.id), q(c.name), q(c.type), c.suit, c.rarity, c.set and q(c.set) or "null", c.cost,
-            (C.isFeaturedFoil or C.isFoil)[c.id] and "true" or "false", C.isFull[c.id] and "true" or "false")
+            (C.isFeaturedFoil or C.isFoil)[c.id] and "true" or "false", C.isFull[c.id] and "true" or "false",
+            c.offlineOnly and "true" or "false", c.black and "true" or "false")
     end
-    return "insert into public.card_catalog (id, name, type, suit, rarity, set_id, cost, is_foil, is_full, collectible) values\n"
+    return "insert into public.card_catalog (id, name, type, suit, rarity, set_id, cost, is_foil, is_full, collectible, offline_only, black) values\n"
         .. table.concat(rows, ",\n")
         .. "\non conflict (id) do update set name = excluded.name, type = excluded.type, suit = excluded.suit,\n"
         .. "  rarity = excluded.rarity, set_id = excluded.set_id, cost = excluded.cost, is_foil = excluded.is_foil,\n"
-        .. "  is_full = excluded.is_full, collectible = excluded.collectible;\n"
+        .. "  is_full = excluded.is_full, collectible = excluded.collectible, offline_only = excluded.offline_only, black = excluded.black;\n"
 end
 
 local function seed()
