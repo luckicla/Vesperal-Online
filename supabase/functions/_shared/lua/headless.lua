@@ -308,6 +308,7 @@ local function sideView(f, key, viewer)
     -- tuyos, los de tus reliquias): el cliente nuevo los usa para predecir tus jugadas con las mismas reglas (juego
     -- optimista); uno viejo los ignora. Son públicos (se deducen de los eventos), salvo `rs`, que solo ve su dueño.
     v.sim = {plays = s.playsThisTurn or 0, spells = s.spellsThisTurn or 0, capBonus = s.capBonus or 0,
+             handBonus = s.handBonus or 0, equipDiscount = s.equipDiscount or 0, deaths = f.deaths or 0,
              rs = mine and (copy(s.rs) or {}) or nil}
     if mine then
         v.hand = copy(s.hand)
