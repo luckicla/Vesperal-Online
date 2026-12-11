@@ -1,6 +1,6 @@
 # Vesperal Online: contrato común (v1)
 
-Este documento manda sobre todo lo demás. Lo siguen el servidor (`supabase/` en este repo), el juego (`game/online/` en luckicla/Vesperal) y el launcher (luckicla/Vesperal-Launcher). Si algo no está aquí, se pregunta antes de inventarlo.
+Este documento manda sobre todo lo demás. Lo siguen el servidor (`supabase/` en este repo), el juego (`game/online/` en luckicla/Vesperial) y el launcher (luckicla/Vesperal-Launcher). Si algo no está aquí, se pregunta antes de inventarlo.
 
 ## 0. Normas del proyecto
 
@@ -16,7 +16,7 @@ Este documento manda sobre todo lo demás. Lo siguen el servidor (`supabase/` en
 - **Red:** `game/online/net.lua` hace peticiones HTTPS con `lua-https` si existe (LÖVE 12). Si no, usa `curl` en un hilo (`love.thread`), igual que hacía el antiguo actualizador (escritorio con LÖVE 11.5). No hay websockets: se consulta cada 1 s en partida, cada 3 s en sala y cada 15 s para la presencia. Todas las llamadas son asíncronas y nunca bloquean el dibujado.
 - **Servidor:** Supabase. Postgres con RLS, funciones RPC en SQL (`security definer`) para todo lo que toca oro, colección o partidas, y Edge Functions (Deno) para la lógica de partida.
 - **Autoridad:** el servidor manda en oro, colección, sobres, tienda, apuestas y partidas. El cliente solo pide acciones; nunca escribe directamente en `wallets`, `collections` ni `matches`.
-- **Combate autoritativo:** la Edge Function `match` ejecuta en el servidor el mismo `game/logic/fight.lua` y `game/data/*.lua` del juego, con `npm:wasmoon` (Lua 5.4 en WebAssembly) y un modo sin animaciones (`F.headless = true`: `E.emit` acumula eventos y `E.wait` no espera). El despliegue copia esos archivos desde luckicla/Vesperal a `supabase/functions/_shared/lua/`.
+- **Combate autoritativo:** la Edge Function `match` ejecuta en el servidor el mismo `game/logic/fight.lua` y `game/data/*.lua` del juego, con `npm:wasmoon` (Lua 5.4 en WebAssembly) y un modo sin animaciones (`F.headless = true`: `E.emit` acumula eventos y `E.wait` no espera). El despliegue copia esos archivos desde luckicla/Vesperial a `supabase/functions/_shared/lua/`.
 
 ## 2. Sesión
 

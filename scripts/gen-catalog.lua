@@ -1,4 +1,4 @@
--- Genera SQL a partir de los datos del juego (luckicla/Vesperal): catálogo de cartas y objetos de la tienda.
+-- Genera SQL a partir de los datos del juego (luckicla/Vesperial): catálogo de cartas y objetos de la tienda.
 --
 -- Uso (con texlua, lua 5.3/5.4 o luajit):
 --   lua scripts/gen-catalog.lua <carpeta game/ del juego> catalog   > bloque INSERT del catálogo (0005_tienda.sql)

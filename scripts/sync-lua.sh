@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Copia las reglas del juego (luckicla/Vesperal) para que la Edge Function `match` las ejecute con wasmoon.
+# Copia las reglas del juego (luckicla/Vesperial) para que la Edge Function `match` las ejecute con wasmoon.
 #
-# Uso: scripts/sync-lua.sh <carpeta de un checkout de luckicla/Vesperal>
-#   (en el workflow: git clone --depth 1 https://github.com/luckicla/Vesperal.git "$RUNNER_TEMP/Vesperal")
+# Uso: scripts/sync-lua.sh <carpeta de un checkout de luckicla/Vesperial>
+#   (en el workflow: git clone --depth 1 https://github.com/luckicla/Vesperial.git "$RUNNER_TEMP/Vesperal")
 #
 # Hace dos cosas:
 #   1. copia game/logic/*.lua y game/data/*.lua a supabase/functions/_shared/lua/game/{logic,data}/
@@ -13,7 +13,7 @@ set -euo pipefail
 
 SRC="${1:-}"
 if [ -z "$SRC" ] || [ ! -f "$SRC/game/logic/fight.lua" ]; then
-  echo "Uso: $0 <checkout de luckicla/Vesperal> (no encuentro game/logic/fight.lua en '${SRC}')" >&2
+  echo "Uso: $0 <checkout de luckicla/Vesperial> (no encuentro game/logic/fight.lua en '${SRC}')" >&2
   exit 1
 fi
 
@@ -25,7 +25,7 @@ mkdir -p "$LUA/game/logic" "$LUA/game/data"
 cp "$SRC"/game/logic/*.lua "$LUA/game/logic/"
 cp "$SRC"/game/data/*.lua "$LUA/game/data/"
 
-# Reglas de modos que aún no están en la rama principal del juego (cooperativo y FFA, rama online-fase2 de luckicla/Vesperal):
+# Reglas de modos que aún no están en la rama principal del juego (cooperativo y FFA, rama online-fase2 de luckicla/Vesperial):
 # se toma la copia guardada en _shared/lua/fallback/ SOLO si el checkout no trae el archivo. Cuando el juego publique esos
 # archivos se usan los suyos y esta copia deja de leerse (se puede borrar entonces).
 FALLBACK="$LUA/fallback/game"

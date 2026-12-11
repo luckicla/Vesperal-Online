@@ -14,7 +14,7 @@ supabase/
                               no se suben) + fallback/game/ (copia de logic/coop.lua, logic/ffa.lua y data/coop.lua: sync-lua.sh
                               la usa solo si el checkout del juego aún no los trae; borrar cuando estén en main del juego)
   tests/                      pruebas con un Postgres normal y el motor Lua
-../scripts/sync-lua.sh        copia las reglas del juego (luckicla/Vesperal)
+../scripts/sync-lua.sh        copia las reglas del juego (luckicla/Vesperial)
 ../scripts/gen-catalog.lua    genera el catálogo de cartas y el seed desde los datos del juego
 ../scripts/test-headless.lua  juega duelos de prueba con el motor Lua
 ../.github/workflows/supabase.yml
@@ -22,11 +22,11 @@ supabase/
 
 ## Desplegar
 
-1. Crear el proyecto en Supabase y, en el repo, añadir los secretos `SUPABASE_URL`, `SUPABASE_ANON_KEY` (publishable), `SUPABASE_SERVICE_ROLE_KEY` (secret, `sb_secret_...`), `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF` y `SUPABASE_DB_PASSWORD` (opcional `VESPERAL_REPO_TOKEN` si luckicla/Vesperal es privado).
-2. Push a `main` que toque `supabase/**` (o `workflow_dispatch`): el workflow clona luckicla/Vesperal, ejecuta `scripts/sync-lua.sh`, prueba el motor Lua, aplica las migraciones con `supabase db push --include-seed`, despliega las funciones con `--no-verify-jwt`, guarda la clave secreta como secreto `SB_SECRET_KEY` y deja Auth como pide el proyecto (`scripts/auth-config.sh`: redirección `http://localhost:51735/callback`, GitHub desactivado, **sin confirmación de correo** y contraseña mínima 8, para las cuentas con nombre de usuario).
+1. Crear el proyecto en Supabase y, en el repo, añadir los secretos `SUPABASE_URL`, `SUPABASE_ANON_KEY` (publishable), `SUPABASE_SERVICE_ROLE_KEY` (secret, `sb_secret_...`), `SUPABASE_ACCESS_TOKEN`, `SUPABASE_PROJECT_REF` y `SUPABASE_DB_PASSWORD` (opcional `VESPERAL_REPO_TOKEN` si luckicla/Vesperial es privado).
+2. Push a `main` que toque `supabase/**` (o `workflow_dispatch`): el workflow clona luckicla/Vesperial, ejecuta `scripts/sync-lua.sh`, prueba el motor Lua, aplica las migraciones con `supabase db push --include-seed`, despliega las funciones con `--no-verify-jwt`, guarda la clave secreta como secreto `SB_SECRET_KEY` y deja Auth como pide el proyecto (`scripts/auth-config.sh`: redirección `http://localhost:51735/callback`, GitHub desactivado, **sin confirmación de correo** y contraseña mínima 8, para las cuentas con nombre de usuario).
 3. Prueba real: lanzar a mano el workflow `Smoke` (`scripts/smoke.mjs`: cuentas, amigos, sala y duelo) y `Smoke modos` (`scripts/smoke-modos.mjs`: duelo con apuesta, ranked con Elo, cooperativo, relevos con rotación, FFA, torneo single_elim, tienda y cosméticos; entrada opcional `only` = lista de modos). Deja al menos 5 minutos entre ejecuciones (límites de GoTrue). En el panel, si se desea, `pg_cron` (Database > Extensions): las migraciones programan solas `maintenance()` cada 5 minutos y la rotación de la tienda a las 00:05 UTC cuando existe. Sin `pg_cron`, `get_shop()` crea la rotación del día al vuelo y `select public.maintenance()` se puede lanzar a mano o desde otra tarea.
 
-En local: `scripts/sync-lua.sh <checkout de luckicla/Vesperal>`, `supabase start`, `supabase db reset` (aplica migraciones y seed) y `supabase functions serve`.
+En local: `scripts/sync-lua.sh <checkout de luckicla/Vesperial>`, `supabase start`, `supabase db reset` (aplica migraciones y seed) y `supabase functions serve`.
 
 Cuando el juego cambie cartas: `lua scripts/gen-catalog.lua <game/> migration > supabase/migrations/00NN_catalogo.sql`. Cuando cambien los precios o sobres: editar `shop_items` (el seed usa `on conflict do nothing` y no pisa lo que edite un administrador).
 
