@@ -199,7 +199,7 @@ ok "offline run"         "false" "$(as $C "select submit_offline_run('run-aaaa-1
 ok "offline repetido"    "true" "$(as $C "select submit_offline_run('run-aaaa-1', '{\"gold\": 300}')->>'duplicate';")"
 ok "run_id corto"        "invalid_run_id" "$(as $C "select submit_offline_run('x', '{}');")"
 ok "import"              "true" "$(as $D "select import_local_profile('{\"s1_1\": 9, \"s2_10\": 1, \"zzz\": 4}', 99999, '{\"decks\": {\"tide\": true}, \"pokerDecks\": {\"cristal\": true}}')->>'imported';")"
-ok "import tope oro"     "5000" "$(srv "select gold from wallets where user_id = '$D'")"
+ok "import tope oro (0054: tope 225, no sube lo que ya tenía)" "1000" "$(srv "select gold from wallets where user_id = '$D'")"
 ok "import copias"       "3" "$(srv "select count from collections where user_id = '$D' and card_id = 's1_1'")"
 ok "import deck"         "true" "$(srv "select decks->'decks'->>'tide' from inventory where user_id = '$D'")"
 ok "import array"        "1" "$(as $C "select (import_local_profile('[{\"card_id\":\"s1_1\",\"count\":2,\"foils\":0,\"fullarts\":0}]', 10, '{}')->>'cards');")"
@@ -660,17 +660,20 @@ SQL
 )"
 ok "debug: no se llama la privada" "permission denied" "$(as $DU "select _is_dev_account('$DU');")"
 ok "debug: no lee la lista"       "permission denied" "$(as $DU "select value from server_config where key = 'dev_usernames';")"
-ok "debug: cuenta de desarrollo"  "999999" "$(as $DV "select debug_refill_gold()->>'gold';")"
-ok "debug: en el monedero"        "999999" "$(srv "select gold from wallets where user_id = '$DV'")"
-ok "debug: en el libro de oro"    "999879|999999" "$(srv "select delta || '|' || balance from gold_ledger where user_id = '$DV' and reason = 'debug_refill' order by id desc limit 1")"
-ok "debug: lleno no repite"       "false" "$(as $DV "select debug_refill_gold()->>'refilled';")"
-ok "debug: compra con ese oro"    "frame:laurel" "$(as $DV "select buy_item('frame:laurel')->>'item';")"
-ok "debug: rellena otra vez"      "true" "$(as $DV "select debug_refill_gold()->>'refilled';")"
-ok "debug: por id también"        "999999" "$(srv "update server_config set value = '[\"$DU\"]' where key = 'dev_user_ids'"; as $DU "select debug_refill_gold()->>'gold';")"
+# (0054) debug_refill_gold ya no sube el saldo: solo activa el infinito (para clientes antiguos)
+ok "debug: cuenta de desarrollo (0054: no sube el saldo)" "120" "$(as $DV "select debug_refill_gold()->>'gold';")"
+ok "debug: el monedero sigue igual"  "120" "$(srv "select gold from wallets where user_id = '$DV'")"
+ok "debug: queda activo, con el saldo guardado" "120" "$(srv "select debug_prev from wallets where user_id = '$DV'")"
+ok "debug: compra con el infinito"   "frame:laurel" "$(as $DV "select buy_item('frame:laurel')->>'item';")"
+ok "debug: la compra no resta"       "120" "$(srv "select gold from wallets where user_id = '$DV'")"
+as $DV "select debug_gold_set(false);" >/dev/null
+ok "debug: por id también"        "120" "$(srv "update server_config set value = '[\"$DU\"]' where key = 'dev_user_ids'"; as $DU "select debug_refill_gold()->>'gold';")"
+as $DU "select debug_gold_set(false);" >/dev/null
 q -c "update server_config set value = '[]' where key = 'dev_user_ids'" >/dev/null
 q -c "update server_config set value = 'true' where key = 'debug_gold_everyone'" >/dev/null
 q -c "update wallets set gold = 50 where user_id = '$DU'" >/dev/null
-ok "debug: para todos (0031)"     "999999" "$(as $DU "select debug_refill_gold()->>'gold';")"
+ok "debug: para todos (0031)"     "50" "$(as $DU "select debug_refill_gold()->>'gold';")"
+as $DU "select debug_gold_set(false);" >/dev/null
 
 # --- 0032: El Bazar. Todos los sobres del cliente (game/data/content.lua K.packs) y las barajas de póker se compran, con el id y el precio del cliente
 q -c "update wallets set gold = 999999 where user_id = '$B'" >/dev/null
@@ -885,6 +888,118 @@ ok "0052: BlackCard: sale alguna vez en sobres Rara o mejor" "t" "$(srv "select 
 ok "0052: BlackCard: no sale en el sobre de las sombras sin la Casa 4 de más (solo la suya)" "0" "$(srv "select count(*) from _p52 p, jsonb_array_elements(p.cards) c join card_catalog k on k.id = c->>'id' where p.pk = 'sombras' and k.suit <> 4")"
 ok "0052: BlackCard: nunca más de una por sobre" "0" "$(srv "select count(*) from _p52 p where (select count(*) from jsonb_array_elements(p.cards) c where c->>'id' = 's4_jester') > 1")"
 q -c "drop table _p52" >/dev/null
+
+# --- 0054: oro infinito del modo depuración (activar, comprar, desactivar -> saldo original) y reset del oro a 225
+IA=aaaaaaaa-0054-0000-0000-000000000001   # cuenta que usa el modo
+IB=aaaaaaaa-0054-0000-0000-000000000002   # cuenta normal (nunca lo activa)
+q -c "insert into auth.users(id, raw_user_meta_data) values ('$IA','{\"username\":\"infa\"}'),('$IB','{\"username\":\"infb\"}')" >/dev/null
+q -c "update wallets set gold = 400 where user_id = '$IA'; update wallets set gold = 400 where user_id = '$IB'" >/dev/null
+q -c "update server_config set value = 'true' where key = 'debug_gold_everyone'" >/dev/null
+ok "0054: desactivar sin activar no cambia nada" "false|400" "$(as $IA "select (debug_gold_set(false)->>'changed') || '|' || (debug_gold_set(false)->>'gold');")"
+ok "0054: ... y no hay saldo guardado"         "t" "$(srv "select debug_prev is null from wallets where user_id = '$IA'")"
+ok "0054: activar guarda el saldo y no lo cambia" "true|400" "$(as $IA "select (debug_gold_set(true)->>'changed') || '|' || (debug_gold_set(true)->>'gold') from (select 1) x;" | sed 's/^true|/true|/')"
+ok "0054: saldo guardado"                       "400" "$(srv "select debug_prev from wallets where user_id = '$IA'")"
+# activar dos veces no pisa el saldo guardado, aunque el saldo real sea otro
+q -c "update wallets set gold = 123 where user_id = '$IA'" >/dev/null
+ok "0054: activar otra vez no cambia nada"      "false" "$(as $IA "select debug_gold_set(true)->>'changed';")"
+ok "0054: ... y no pisa lo guardado"            "400" "$(srv "select debug_prev from wallets where user_id = '$IA'")"
+q -c "update wallets set gold = 400 where user_id = '$IA'" >/dev/null
+ok "0054: debug_refill_gold antiguo tampoco pisa" "400" "$(as $IA "select debug_refill_gold()->>'gold';")"
+ok "0054: ... ni sube el saldo"                 "400|400" "$(srv "select gold || '|' || debug_prev from wallets where user_id = '$IA'")"
+# compras con el infinito: no restan (ni con 0 de oro) y sin sumar las repetidas
+q -c "update wallets set gold = 0, debug_prev = 400 where user_id = '$IA'" >/dev/null
+ok "0054: sobre con 0 de oro, infinito activo"  "4" "$(as $IA "select jsonb_array_length(buy_pack('vela')->'cards');")"
+ok "0054: ... el saldo sigue en 0"              "0" "$(srv "select gold from wallets where user_id = '$IA'")"
+ok "0054: ... y open_pack_online también"       "4" "$(as $IA "select jsonb_array_length(open_pack_online('pack:vela', (select (x->>'price_today')::int from jsonb_array_elements(get_shop()->'items') x where x->>'id' = 'pack:vela'))->'cards');")"
+ok "0054: ... el saldo sigue en 0 (sin dupes)"  "0" "$(srv "select gold from wallets where user_id = '$IA'")"
+ok "0054: objeto de la tienda con el infinito"  "frame:laurel" "$(as $IA "select buy_item('frame:laurel')->>'item';")"
+ok "0054: ... no resta"                         "0" "$(srv "select gold from wallets where user_id = '$IA'")"
+ok "0054: apunte del libro sin movimiento"      "t" "$(srv "select count(*) > 0 and bool_and(delta = 0) from gold_ledger where user_id = '$IA' and reason like 'debug_free:%'")"
+# una cuenta normal (sin el modo) sigue pagando y sin oro no compra
+ok "0054: cuenta normal paga el sobre"          "t" "$(as $IB "select buy_pack('vela') is not null;")"
+ok "0054: ... y su saldo baja"                  "t" "$(srv "select gold < 400 from wallets where user_id = '$IB'")"
+q -c "update wallets set gold = 0 where user_id = '$IB'" >/dev/null
+ok "0054: cuenta normal sin oro no compra"      "insufficient_gold" "$(as $IB "select buy_pack('vela');")"
+# otros movimientos de oro (trueques, apuestas...) NO pasan a ser gratis con el infinito: _gold_add normal
+ok "0054: movimientos que no son compras siguen reales" "insufficient_gold" "$(srv "select _gold_add('$IA', -5, 'trade', null)")"
+ok "0054: ... y los premios suman"              "10" "$(srv "select _gold_add('$IA', 10, 'bet_win', null)")"
+q -c "update wallets set gold = 0 where user_id = '$IA'" >/dev/null
+# desactivar: vuelve al saldo de antes de activar (400), no a lo «gastado» ni a lo ganado entretanto
+q -c "update wallets set gold = 7 where user_id = '$IA'" >/dev/null
+ok "0054: desactivar restaura (si hay menos, lo que hay)" "7" "$(as $IA "select debug_gold_set(false)->>'gold';")"
+ok "0054: ... y ya no hay saldo guardado"       "t" "$(srv "select debug_prev is null from wallets where user_id = '$IA'")"
+ok "0054: desactivar otra vez no cambia nada"   "false|7" "$(as $IA "select (debug_gold_set(false)->>'changed') || '|' || (debug_gold_set(false)->>'gold') from (select 1) x;" | head -1)"
+ok "0054: tras desactivar vuelve a cobrar"      "insufficient_gold" "$(as $IA "select buy_pack('vela');")"
+# ciclo completo: 400 -> activar -> comprar mucho -> desactivar = 400 exactos
+q -c "update wallets set gold = 400 where user_id = '$IA'" >/dev/null
+as $IA "select debug_gold_set(true);" >/dev/null
+as $IA "select buy_pack('arcano'); select buy_pack('arcano'); select buy_pack('arcano');" >/dev/null
+ok "0054: ciclo: durante el modo el saldo no se mueve" "400" "$(srv "select gold from wallets where user_id = '$IA'")"
+ok "0054: ciclo: al desactivar, 400 exactos"    "400" "$(as $IA "select debug_gold_set(false)->>'gold';")"
+# nunca más que antes: si el saldo real sube durante el modo (premio), al desactivar se recorta al guardado
+as $IA "select debug_gold_set(true);" >/dev/null
+q -c "select _gold_add('$IA', 5000, 'offline_run', null)" >/dev/null
+ok "0054: no queda más oro que antes de activar" "400" "$(as $IA "select debug_gold_set(false)->>'gold';")"
+ok "0054: ... apunte debug_restore"             "-5000" "$(srv "select delta from gold_ledger where user_id = '$IA' and reason = 'debug_restore' order by id desc limit 1")"
+# no hay forma de elegir el saldo: el cliente solo activa o desactiva, y el monedero no se escribe
+ok "0054: sin sesión no"                        "permission denied" "$(anon "select debug_gold_set(true);")"
+ok "0054: no se llama _gold_add"                "permission denied" "$(as $IB "select _gold_add('$IB', 100000, 'x', null);")"
+ok "0054: no escribe debug_prev"                "permission denied" "$(as $IB "update wallets set debug_prev = 99999999;")"
+ok "0054: no escribe el saldo"                  "permission denied" "$(as $IB "update wallets set gold = 99999999;")"
+ok "0054: argumento nulo"                       "invalid_data" "$(as $IB "select debug_gold_set(null);")"
+# cuenta no permitida (debug_gold_everyone = false): no activa; el saldo no cambia
+q -c "update server_config set value = 'false' where key = 'debug_gold_everyone'" >/dev/null
+q -c "update wallets set gold = 60 where user_id = '$IB'" >/dev/null
+ok "0054: cuenta no permitida no activa"        "not_allowed" "$(as $IB "select debug_gold_set(true);")"
+ok "0054: ... y su sobre se cobra"              "insufficient_gold" "$(as $IB "select buy_pack('arcano');")"
+# ... pero quien lo tenía activo siempre puede desactivar y volver a lo suyo
+q -c "update wallets set debug_prev = 60 where user_id = '$IB'" >/dev/null
+ok "0054: desactivar siempre se permite"        "60" "$(as $IB "select debug_gold_set(false)->>'gold';")"
+q -c "update server_config set value = 'true' where key = 'debug_gold_everyone'" >/dev/null
+# la tienda de objetos (buy_bundle / buy_item de 0026) y el trueque con infinito: el oro que se da es el real
+q -c "update wallets set gold = 100 where user_id = '$IA'" >/dev/null
+as $IA "select debug_gold_set(true);" >/dev/null
+ok "0054: el trueque de oro usa el saldo real"  "insufficient_gold" "$(srv "select _gold_add('$IA', -500, 'trade', null)")"
+as $IA "select debug_gold_set(false);" >/dev/null
+# compra concurrente: dos sesiones compran mientras una tercera activa y desactiva; nunca negativo ni por encima de lo guardado
+q -c "update wallets set gold = 300 where user_id = '$IA'" >/dev/null
+for i in 1 2 3 4; do
+  ( as $IA "select buy_pack('vela'); select buy_pack('vela'); select debug_gold_set(true); select buy_pack('vela'); select debug_gold_set(false);" >/dev/null 2>&1 ) &
+  ( as $IA "select debug_gold_set(true); select buy_pack('vela'); select debug_gold_set(false);" >/dev/null 2>&1 ) &
+done
+wait
+ok "0054: concurrencia: no queda negativo ni por encima de 300" "t" "$(srv "select gold >= 0 and gold <= 300 and debug_prev is null from wallets where user_id = '$IA'")"
+ok "0054: concurrencia: ledger coherente con el saldo" "t" "$(srv "select (select balance from gold_ledger where user_id = '$IA' order by id desc limit 1) = (select gold from wallets where user_id = '$IA')")"
+
+# reset a 225, una sola vez (marca gold_reset_225); aplicar otra vez 0054 no repite nada ni falla
+MIG=supabase/migrations/0054_oro_infinito_y_reset_225.sql
+ok "0054: la marca del reset existe (se aplicó con las demás migraciones)" "true" "$(srv "select value from server_config where key = 'gold_reset_225'")"
+q -c "delete from server_config where key = 'gold_reset_225'" >/dev/null     # simula una base que aún no lo había aplicado
+q -c "update wallets set gold = 4321 where user_id = '$IA'; update wallets set gold = 0 where user_id = '$IB'; update wallets set gold = 225 where user_id = '$A'" >/dev/null
+q -c "update wallets set debug_prev = 50 where user_id = '$B'; update server_config set value = jsonb_set(value, '{gold}', '5000') where key = 'import_caps'" >/dev/null
+NLEDG=$(srv "select count(*) from gold_ledger where reason = 'reset_225'")
+COLS=$(srv "select count(*) from collections")
+q -f $MIG >/dev/null || echo "FALLO aplicar 0054 (reset)"
+ok "0054: reset: todas las cuentas a 225"      "0|225|225" "$(srv "select count(*) filter (where gold <> 225) || '|' || min(gold) || '|' || max(gold) from wallets")"
+ok "0054: reset: apunte reset_225 con el delta" "-4096" "$(srv "select delta from gold_ledger where user_id = '$IA' and reason = 'reset_225'")"
+ok "0054: reset: apunte de 0 a 225"            "225|225" "$(srv "select delta || '|' || balance from gold_ledger where user_id = '$IB' and reason = 'reset_225'")"
+ok "0054: reset: sin apunte si ya tenía 225"   "0" "$(srv "select count(*) from gold_ledger where user_id = '$A' and reason = 'reset_225'")"
+ok "0054: reset: se limpia el infinito guardado" "t" "$(srv "select debug_prev is null from wallets where user_id = '$B'")"
+ok "0054: reset: tope de import a 225"         "225" "$(srv "select value->>'gold' from server_config where key = 'import_caps'")"
+ok "0054: reset: el resto del tope intacto"    "3" "$(srv "select value->>'count_per_card' from server_config where key = 'import_caps'")"
+ok "0054: reset: no toca colecciones"          "$COLS" "$(srv "select count(*) from collections")"
+ok "0054: reset: marca puesta"                 "true" "$(srv "select value from server_config where key = 'gold_reset_225'")"
+q -c "update wallets set gold = 999 where user_id = '$IA'" >/dev/null
+NLEDG2=$(srv "select count(*) from gold_ledger where reason = 'reset_225'")
+q -f $MIG >/dev/null || echo "FALLO aplicar 0054 (2.ª vez)"
+q -f $MIG >/dev/null || echo "FALLO aplicar 0054 (3.ª vez)"
+ok "0054: reaplicar no repite el reset"        "999" "$(srv "select gold from wallets where user_id = '$IA'")"
+ok "0054: reaplicar no añade apuntes"          "$NLEDG2" "$(srv "select count(*) from gold_ledger where reason = 'reset_225'")"
+ok "0054: reaplicar mantiene debug_gold_set"   "999" "$(as $IA "select debug_gold_set(false)->>'gold';")"
+ok "0054: import_local_profile no sube de 225 (cuenta nueva con oro local viejo)" "225" "$(
+  q -c "insert into auth.users(id, raw_user_meta_data) values ('aaaaaaaa-0054-0000-0000-000000000003','{\"username\":\"infc\"}')" >/dev/null
+  q -c "update wallets set gold = 100 where user_id = 'aaaaaaaa-0054-0000-0000-000000000003'" >/dev/null
+  as aaaaaaaa-0054-0000-0000-000000000003 "select import_local_profile('{}'::jsonb, 5000, '{}'::jsonb)->>'gold';")"
 
 echo "Pruebas SQL: $PASS correctas, $FAIL falladas"
 # trueques (0038) e invitaciones después de una partida (0039): su propia base
